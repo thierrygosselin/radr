@@ -499,14 +499,14 @@ tables and preserve a removal reason in marker/sample metadata.
 | Missing genotypes per marker | `gl.filter.callrate()` | `filter_genotyping()` | radr recomputes active-sample missingness and writes complete marker audits |
 | Missingness and heterozygosity per individual | Reporting, subsetting, and call-rate tools | `filter_individuals()` | radr integrates sample missingness, heterozygosity, coverage, audit, and subsequent monomorphism checks |
 | All-missing markers | `gl.filter.allna()` | `detect_all_missing()` plus relevant filters | radr separates diagnosis from removal |
-| Rare alleles | `gl.filter.maf()` | `filter_ma(ma.stats = "mac" | "maf" | "mad")` | radr supports MAC, MAF, and minor allele depth; MAC is the preferred general-purpose criterion, while MAD uses actual allele-read support when available |
+| Rare alleles | `gl.filter.maf()` accepts frequency and count-style thresholds | `filter_ma()` accepts `"mac"`, `"maf"`, or `"mad"` via `ma.stats` | The radr MAC mode compares observed allele counts directly. MAD uses allele-read support. |
 | REF/ALT calibration | Genlight dosage orientation and locus metrics | Count-, depth-, or ancestral-state calibration | radr can redefine the observed minor allele after sample filtering and distinguish count-based from depth-based evidence |
 | Markers shared among strata | No close dedicated filter identified | `filter_common_markers()` | radr can require marker representation across defined strata |
 | Monomorphic markers | `gl.filter.monomorphs()` | `filter_monomorphic()` and automatic integration into filters that alter the active samples | radr explicitly rechecks monomorphism after individual removal, when polymorphic status can change |
 | DArT reproducibility | `gl.filter.reproducibility()` | `filter_dart_reproducibility()` | Both necessarily use a DArT pipeline metric; radr labels and audits that provenance |
 | Read depth | `gl.filter.rdepth()` using available locus metrics | `filter_coverage()` using retained sample/marker depth and allele depth | Marker-average filtering and sample-by-marker evidence answer different QC questions |
 | Secondary SNPs on reads | `gl.filter.secondaries()` | `filter_snp_number()` and `filter_snp_position_read()` | radr separates number-per-locus and position-on-read decisions |
-| HWE | Exact or chi-square tests, by population or pooled; multiple-testing adjustment is optional and off by default | Fast exact mid-p testing, population thresholds, multiple threshold outputs, and integration with other QC evidence | dartR is not statistically trivial, but radr is more conservative operationally and provides richer sensitivity diagnostics |
+| HWE | Exact or chi-square tests, by population or pooled, with optional multiple-testing adjustment | Exact mid-p tests within strata, Benjamini–Hochberg by default, and a whole-marker removal rule | The choice of groups, eligible tests, adjustment, and removal rule can change the retained panel. |
 | Excess heterozygosity | `gl.filter.excess.het()` tests HWE-like excess, initially focusing on loci with observed heterozygosity above 50% | `detect_paralogs()`, `detect_het_outliers()`, HWE, allele-balance, and coverage-aware diagnostics | Excess heterozygosity can flag candidates but is not, by itself, a reliable paralog diagnosis |
 | Duplicate samples | Replicate and Hamming-distance functions | `detect_duplicate_genomes()` | radr produces an explicit diagnostic/audit workflow |
 | Mixed or contaminated samples | No close dedicated equivalent found | `detect_mixed_genomes()` | radr-specific diagnostic |
@@ -516,19 +516,43 @@ tables and preserve a removal reason in marker/sample metadata.
 | Sex-linked markers | `dartR.sexlinked` reports, retains, drops, and infers sex | `sexy_markers()` combines presence, heterozygosity, and normalized depth while treating SilicoDArT as dominant | radr preserves evidence by method and produces an assignment-ready panel without interpreting dominant data as diploid heterozygosity |
 | Inversion candidates | No equivalent identified in the inspected modules | `detect_inversions()` | radr-specific discovery workflow |
 
-### Hardy--Weinberg filtering: a fairer characterization
+### Count thresholds when call rates vary
 
-The dartR implementation is more capable than a "naive HWE filter" label
-suggests. It offers exact and chi-square tests, population-wise testing, a
-threshold for the number of populations showing departure, and optional
-multiple-testing correction. Its important operational defaults are a minimum
-population size of five and no multiple-comparison adjustment.
+For biallelic SNPs, `filter_ma(ma.stats = "mac")` calculates
+$m_j = \min(n_{\mathrm{REF},j}, n_{\mathrm{ALT},j})$ from the active GDS
+genotypes at marker $j$. A cutoff of $k$ requires $m_j \ge k$. With
+`ma.stats = "maf", calibrate.alleles = "count"`, the filter uses
+$m_j / (n_{\mathrm{REF},j} + n_{\mathrm{ALT},j})$.
 
-The radr distinction is therefore not simply possession of a better exact
-test. It is the surrounding workflow: exact mid-p calculations, conservative
-default thresholds, diagnostics over several significance and population
-thresholds, warnings about population structure and missingness, integration
-with coverage and mixed-genome checks, and complete kept/removed outputs.
+The inspected global `gl.filter.maf()` path in dartR 2.0.4, dartR 2.9.9.5
+and dartR.base 1.3.0 converts a valid count-style threshold $k > 1$ to
+$k/(2N)$ for $N$ diploid samples. The marker's MAF is calculated from
+the $n_j$ samples with genotype calls at that marker. The comparison
+$m_j/(2n_j) \ge k/(2N)$ is equivalent to $m_j \ge k n_j/N$.
+In the dartR.base 1.3.0 source, the threshold conversion and global filter
+are in `R/gl.filter.maf.r` (lines 115–220), and the observed allele frequency
+calculation is in `R/gl.alf.r` (lines 63–79).
+
+With 100 diploid samples, `threshold = 3` gives a frequency cutoff of
+0.015. A SNP with 66 called samples and two observed minor allele copies
+passes because $2/132 > 3/200$. The same SNP fails an observed MAC cutoff
+of 3. With complete diploid calls, the criteria are algebraically equivalent.
+With missingness, the minimum integer count drops only at cutoff-specific
+call-rate boundaries.
+Evaluate which discordant loci survive the full workflow before assessing
+downstream effects.
+
+### Hardy--Weinberg filtering by stratum
+
+The inspected dartR implementation offers exact and chi-square tests,
+population-wise or pooled testing, a population threshold, and optional
+multiple-testing correction. radr's `filter_hwe()` uses a two-sided exact
+mid-p test, adjustment within strata by default, and a threshold on how many
+eligible strata must depart. Use the evidence tables to review
+eligibility and departures, then compare downstream results with a panel
+without HWE exclusions. Pooled tests can flag loci informative about
+population structure through the Wahlund effect.
+[Pearman et al. (2022)](https://doi.org/10.1111/1755-0998.13646).
 
 ### Putative paralogs
 

@@ -35,6 +35,10 @@ not directly demonstrate reversed chromosome orientation or locate physical
 breakpoints. Use long reads, split reads, discordant read pairs, linkage maps,
 comparative assemblies, or cytogenetics for structural confirmation.
 
+Schneller et al. (2025) review how chromosomal inversions can affect adaptation
+and fitness in marine species, and what this variation can mean for fisheries
+management units and marine protected area design.
+
 <div class="alert alert-warning" role="alert">
 <strong>Caution: do not scan unfiltered or batch-confounded data.</strong>
 Structured missingness, uneven depth, allele dropout, paralogs, close relatives,
@@ -215,8 +219,8 @@ A convincing candidate normally combines several lines of evidence:
    differs from the genomic background.
 2. **Three genotype groups:** regional PCA may show two homokaryotype groups
    and an intermediate heterokaryotype group.
-3. **Heterozygosity:** the intermediate group is often more heterozygous within
-   the region than the two outer groups.
+3. **Heterozygosity:** the intermediate group is expected to be more
+   heterozygous at SNPs that distinguish the two arrangements.
 4. **Extended LD:** SNPs across the region show elevated linkage disequilibrium.
 5. **Genomic continuity:** the signal spans adjacent markers and does not merely
    follow an isolated outlier SNP.
@@ -229,6 +233,40 @@ A convincing candidate normally combines several lines of evidence:
 None of these criteria alone proves an inversion. For example, LD may be
 uneven inside an old inversion because gene conversion and double crossovers
 permit some gene flux between arrangements.
+
+### When AB has similar heterozygosity to AA and BB
+
+At a SNP where A and B usually carry different alleles, a putative AB
+heterokaryotype is likely to carry both. Across the whole interval, however,
+AB can have similar observed heterozygosity to AA and BB. Biologically, the
+arrangements may have diverged little, may still exchange genetic material,
+or may each retain substantial variation within the arrangement. Technically,
+a RADseq panel may capture few SNPs that distinguish the arrangements. Low
+read depth or allele dropout can cause true heterozygotes to be called
+homozygous or missing, and differences in filtering or call rate can change
+which loci contribute to each group's estimate.
+
+Compare the same individuals in the three putative karyotype groups twice:
+
+1. **All quality-filtered SNPs in the candidate interval.** For each
+   individual, divide the number of heterozygous calls by the number of
+   called diploid genotypes in the interval. Use observed calls and exclude
+   missing genotypes from the denominator, even if they were imputed for PCA.
+2. **SNPs that distinguish the arrangements.** From the same interval,
+   identify well-genotyped SNPs with a large allele-frequency difference
+   between putative AA and BB. Require adequate numbers of called individuals
+   in both groups and check call rates in AB as well. Recalculate the same
+   per-individual proportion using this subset.
+
+Plot or summarise the individual values by group for both SNP sets. Report
+the number of SNPs in each set and check whether the number of called loci
+per individual, read depth, or sequencing batch differs among groups.
+Similar heterozygosity across the interval alongside higher AB heterozygosity
+at distinguishing SNPs is consistent with differences concentrated at a
+subset of markers. If the groups also look similar at the distinguishing
+SNPs, revisit the genotype quality and group assignments. When the same data
+were used to define the groups and select the SNPs, this is an internal
+consistency check. Independent data are needed to confirm the inversion.
 
 ## Lessons from empirical fish examples
 
@@ -398,6 +436,62 @@ candidate genotypes is circular and should not be presented as independent
 support. Where whole-genome sequence is available, compare relative
 differentiation with $d_{XY}$, within-population diversity, recombination, and
 structural evidence, as illustrated by Akopyan et al. (2025).
+
+### Compare windowed nucleotide diversity and absolute divergence
+
+Use `radr::pi()` to estimate nucleotide diversity ($\pi$) within each sampling
+stratum and `assigner::dxy()` to estimate absolute divergence ($d_{XY}$)
+between pairs of strata. Use the same independently defined strata as in the
+$F_{ST}$ analysis. Compare the candidate interval with its flanks and with
+other regions of comparable callability. A high $F_{ST}$ peak with low $\pi$
+and little change in $d_{XY}$ is consistent with reduced within-stratum
+diversity. Elevated $d_{XY}$ indicates more observed differences between
+strata per callable base. Use independent structural evidence to establish
+breakpoints and orientation (Cruickshank and Hahn, 2014).
+
+Prepare a separate all-sites genomic data structure (GDS) containing
+site-level calls at both variable and invariant positions. Retain rare
+variants and callable invariant records, and encode genotypes that fail
+quality filters as missing. Use the same reference assembly and sample set
+as for the candidate scan. The single-nucleotide polymorphism (SNP) panel
+used for discovery, particularly after allele-frequency filtering or linkage
+disequilibrium pruning, supports summaries conditional on those retained
+markers. Per-base estimates need the all-sites dataset.
+
+For reference-aligned restriction-site associated DNA sequencing (RADseq),
+set `vcf.all = TRUE` in `stackr::run_populations()` to export fixed and
+variable sites from the retained Stacks loci. Import the all-sites Variant Call Format
+(VCF) file with `genometranslator::read_vcf()` using `all.sites = TRUE` and
+`filter.haplotype.format = FALSE`. Here per-base estimates describe the
+callable sequence within the retained loci.
+[Stacks `--vcf-all` documentation](https://catchenlab.life.illinois.edu/stacks/changelog.php)
+
+```{r diversity-divergence, eval=FALSE}
+all_sites_gds <- "all_sites.gds"
+strata <- readr::read_tsv("strata.tsv", col_types = readr::cols(.default = "c"))
+window_bp <- 1000000L
+
+diversity <- radr::pi(
+  all_sites_gds, strata = strata, all.sites = TRUE,
+  window.size = window_bp, write.files = FALSE
+)
+divergence <- assigner::dxy(
+  all_sites_gds, strata = strata, all.sites = TRUE,
+  window.size = window_bp
+)
+
+diversity$window.statistics
+divergence$window.statistics
+```
+
+Both functions also return `linkage.group.statistics`. Match the fixed window
+width and coordinate origin to the $F_{ST}$ scan, and check the final window
+endpoints before joining the tables. For each stratum or pair, inspect
+`N_CALLABLE_BASES` and `COUNT_COMPARISONS` alongside the estimate. A called
+invariant site adds valid comparisons and zero differences. Missing genotypes
+contribute no comparisons, and a window with no valid pairs gives `NA`.
+The estimates pool differing and comparable pairs across sites, following
+Korunes and Samuk (2021) and their 2022 corrigendum.
 
 ### Rainbow trout across populations: inversion signals are context-dependent
 
@@ -885,7 +979,8 @@ independently defined populations with an estimator such as
 Dxy is not calculated among AA, AB, and BB. In particular, AB is an inferred
 heterokaryotype rather than an independently sampled evolutionary lineage.
 Population-level Dxy belongs in a later comparison among genuine populations
-or lineages.
+or lineages. See the
+[windowed diversity and divergence workflow](#compare-windowed-nucleotide-diversity-and-absolute-divergence).
 
 ## Mean imputation: what it does
 
@@ -1094,6 +1189,11 @@ views whenever the data permit:
    LD, differentiation, environmental associations, and homokaryotype-only
    sensitivity datasets.
 
+For the second view, use `radr::filter_genomic_range()` on a writable copy
+of the original GDS. Pass the candidate chromosome identifier and its
+inclusive `start` and `end` coordinates. The function records exclusions in
+the copy's marker metadata. Use the same individuals for both views.
+
 Inversions should be detected, annotated, and analysed explicitly. They should
 neither be ignored nor automatically removed. Use "candidate", "putative", or
 "inversion-associated haploblock" until structural evidence justifies a more
@@ -1139,6 +1239,11 @@ Bhatia G, Patterson N, Sankararaman S, Price AL (2013) Estimating and
 interpreting FST: the impact of rare variants. *Genome Research*, 23,
 1514-1521.
 
+Cruickshank TE, Hahn MW (2014) Reanalysis suggests that genomic islands of
+speciation are due to reduced diversity, not reduced gene flow.
+*Molecular Ecology*, 23, 3133-3157.
+[https://doi.org/10.1111/mec.12796](https://doi.org/10.1111/mec.12796)
+
 Faria R, Johannesson K, Butlin RK, Westram AM (2019) Evolving inversions.
 *Trends in Ecology & Evolution*, 34, 239-248.
 
@@ -1161,6 +1266,12 @@ Sinclair-Waters M, Morris CJ, Regular P, Fairweather R, Bradbury IR (2019) A
 migration-associated supergene reveals loss of biocomplexity in Atlantic cod.
 *Science Advances*, 5, eaav2461.
 
+Korunes KL, Samuk K (2021) pixy: Unbiased estimation of nucleotide diversity
+and divergence in the presence of missing data. *Molecular Ecology Resources*,
+21, 1359-1368.
+[Article](https://doi.org/10.1111/1755-0998.13326) and
+[2022 corrigendum](https://doi.org/10.1111/1755-0998.13571).
+
 Li H, Ralph P (2019) Local PCA shows how the effect of population structure
 differs along the genome. *Genetics*, 211, 289-304.
 
@@ -1181,9 +1292,14 @@ Ben-Zvi G, Shem-Tov D, Barad O, Kuzishchin K, Garza JC, Lindley ST, Koop BF,
 Thorgaard GH, Palti Y, Lien S (2019) Sex-dependent dominance maintains migration
 supergene in rainbow trout. *Nature Ecology & Evolution*, 3, 1731-1742.
 
+Schneller NM, Strugnell JM, Field MA, Johannesson K, Cooke I (2025) Putting
+structural variants into practice: the role of chromosomal inversions in the
+management of marine environments. *Molecular Ecology*, 34(23), e17776.
+[https://doi.org/10.1111/mec.17776](https://doi.org/10.1111/mec.17776)
+
 Stuart KC, Oomen RA, Tigano A, Wellenreuther M, Wold J, Field DL, Mérot C (2026)
 A beginner's guide to structural variants in eco-evolutionary population
-genomics. *Molecular Ecology*, 35, e70216.
+genomics. *Molecular Ecology*, 35(2), e70216.
 [https://doi.org/10.1111/mec.70216](https://doi.org/10.1111/mec.70216)
 
 Thompson NF, Anderson EC, Clemento AJ, Campbell MA, Pearse DE, Hearsey JW,

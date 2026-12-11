@@ -176,7 +176,7 @@ individuals can move a step into the next class.
 |---|---:|---|
 | Metadata validation, existing VCF filters, reproducibility fields, and monomorphic checks | seconds to a few minutes | Usually inexpensive; run first when applicable. |
 | `filter_genotyping()` | seconds to a few minutes | Very fast even for large datasets and often removes many markers. It is usually the first marker-targeting filter to run. |
-| `filter_ma()` | seconds to several minutes | Low memory cost with substantial potential to remove low-information markers. It is usually the second marker-targeting filter. Prefer MAC when preservation of the allele-frequency spectrum matters. |
+| `filter_ma()` | seconds to several minutes | Low memory cost with substantial potential to remove low-information markers. Use MAC for a minimum number of observed allele copies and MAF for a proportional cutoff. |
 | `filter_snp_number()` | seconds to a few minutes | Fast, but usually removes fewer markers. Use only when `LOCUS` represents a genuine shared read or RAD locus; it is generally not informative for one-record-per-locus reference VCFs. |
 | `filter_coverage()` | minutes to tens of minutes | Can remove a substantial number of markers, but reading and summarizing DP/AD is computationally and memory intensive. Run it last among the routine marker-targeting filters, after the dataset has already been reduced. |
 | Individual missingness, heterozygosity, and coverage | minutes to tens of minutes | Recalculate after consequential marker filtering; remove known failed libraries earlier when project QC already identifies them. |
@@ -336,6 +336,59 @@ be summarized in windows such as 70, 100, or 150 bp, but such windows are
 genomic diagnostics: they should not be described automatically as reads or
 RAD loci. If SNP-per-read filtering is required, preserve a shared locus or
 fragment identifier upstream and carry it into the GDS metadata.
+
+### Set allele support and call-rate criteria separately
+
+For a biallelic marker, MAC is the smaller of the two observed allele
+counts and genotype-based MAF is MAC divided by the total observed allele
+count. With fully called or fully missing diploid genotypes, that total is
+twice the number of called individuals at the marker. In `filter_ma()`,
+`ma.stats = "mac", filter.ma = 3` requires at least three copies across
+the analysis panel. For a genotype-based frequency cutoff, use
+`ma.stats = "maf", calibrate.alleles = "count"`. The default depth calibration
+uses an allele-read fraction for MAF when allele depths are available.
+For a GDS subset, the filter evaluates samples and markers that are both
+selected and whitelisted. Its per-marker statistics and identifier audit
+describe that panel.
+
+Converting a requested count to a frequency using the **full sample size**
+can weaken the cutoff at markers with missing genotypes. In a panel of
+100 diploid individuals, dividing a MAC cutoff of 3 by 200 gives 0.015.
+A doubleton at a marker with 66 called individuals has MAF
+$2/132 \approx 0.01515$, so it passes that frequency cutoff while failing
+the count cutoff. At 80 called individuals, a doubleton still fails both
+rules. For MAC 3, the doubleton can pass the converted cutoff only at a call
+rate of two-thirds or lower. The effect on the final panel depends on which
+of these markers survive subsequent filters.
+
+In stickleback RADseq data, low-frequency variants lowered estimated
+background $F_{ST}$ and changed how peaks stood out in differentiation
+scans. Roesti and colleagues illustrated this by comparing scans with and
+without a pooled minimum count of four. Rare alleles can be informative for
+other questions, and changing a frequency cutoff can also change inferred
+structure. Compare thresholds suited to the analysis rather than transferring
+a cutoff from another dataset. [Roesti et al. (2012)](https://doi.org/10.1186/1471-2148-12-94).
+[Linck and Battey (2019)](https://doi.org/10.1111/1755-0998.12995).
+
+* Resolve technical replicates, then check counts and call rates on the
+  actual sample panel. Recalculate after sample removal or genotype masking.
+* Use `summarise_genomic_data(..., by.strata = TRUE)` to check which strata
+  contribute the allele copies. A marker can pass pooled MAC because of
+  copies in one stratum. Review missingness by stratum or batch when those
+  factors could influence which variants pass.
+* For a sensitivity comparison, start from the same GDS panel and compare
+  retained marker IDs and the analysis of interest across plausible
+  cutoffs. If comparing folded frequency spectra with different numbers
+  of called chromosomes, use a common projection or downsampling size
+  and record it. A spectrum from retained SNPs describes those variants
+  and depends on the filters that produced the panel.
+
+For VCF pre-filtering, `filter_mac_vcf()` calculates MAC from the input
+sample genotypes. At a biallelic site, MAC is the smaller of the REF and ALT
+copy counts. A site with one REF copy and seven ALT copies has MAC 1.
+The `blacklist.audit` output records the counts and distinguishes sites with
+no called alleles from those below the cutoff. Use `filter_ma()` to apply a
+MAC cutoff after sample filtering or genotype masking in the GDS panel.
 
 ### Marker noise is the dominant problem
 
@@ -531,7 +584,8 @@ filtered <- filtered |>
              fis.max.threshold = 0.5) |>
   filter_het(strata = sample.metadata, marker.range = c(0, 0.8)) |>
   filter_hwe(strata = sample.metadata, p.threshold = 1e-4,
-             adjustment = "BH")
+             strata.threshold = 1L, adjustment = "BH",
+             interactive.filter = FALSE)
 ```
 
 `detect_biallelic_problems()` distinguishes the alleles declared in each VCF
@@ -640,11 +694,45 @@ For each candidate `VARIANT_ID`, use `private$marker.statistics` to compare
 | Chromosomal inversions and linkage | Evaluates each marker individually. | Check whether candidate markers tag the same linked block or inversion haplotype. Treat markers in that block as correlated evidence. [Schneller et al. (2025)](https://doi.org/10.1111/mec.17776) |
 | High-grading bias | Identifies candidate alleles in the samples supplied to the function. | For assignment, detect and select candidates using training samples, then evaluate the chosen panel on held-out individuals. [Anderson (2010)](https://doi.org/10.1111/j.1755-0998.2010.02846.x) |
 
-HWE, FIS, and heterozygosity filters are quality-control tools, not automatic
-tests of biological validity. Population mixture, family structure, selection,
-sex linkage, inversions, and technical errors can all cause departures. Use
-strata deliberately, inspect the evidence tables, and compare sensitivity to
-reasonable thresholds before removing markers.
+### Treat HWE filtering as a sensitivity analysis
+
+First decide what the groups represent. Pooling samples with different allele
+frequencies can create a heterozygote deficit even when their genotypes are in
+HWE within each group. For example, two equally sampled groups fixed for
+opposite alleles have zero observed heterozygotes, against a pooled HWE
+expectation of 50%. This Wahlund effect can cause a pooled test to flag
+markers that distinguish the groups. Pearman and colleagues found that pooled
+filtering could reduce inferred differentiation, while removing a locus upon
+departure in any one population or masking specific population genotypes
+could increase it in some comparisons. The direction and size depend on the
+data and the analysis. [Pearman et al. (2022)](https://doi.org/10.1111/1755-0998.13646).
+
+| Rule | Action |
+|---|---|
+| Out Any | Drop the locus everywhere when any eligible group departs. This is `strata.threshold = 1L` in `filter_hwe()`. |
+| Out Some | Drop the locus when the specified count or fraction of groups departs. In `filter_hwe()`, fractions use the eligible groups at each locus. |
+| Out All | Require a departure in every specified group. Set the threshold to the number of groups when each must be eligible and depart. |
+| Out Combo | Test all samples as a single group and drop the locus on a pooled departure. |
+| Out Within | Mask calls only in departing groups. Recalculate allele counts and call rates after masking. |
+
+`filter_hwe()` blacklists whole markers. Its two-sided exact mid-p test uses
+called genotypes in each stratum, with Benjamini–Hochberg adjustment within
+strata by default. The adjustment applies to the eligible tests in each
+stratum. The marker decision then combines the departures using the chosen
+stratum rule. Check `hwe_stratum_tests.tsv` for group labels, eligibility
+and genotype counts. A marker with zero eligible strata is retained as
+untested. Under the defaults, a stratum of 10 samples can be tested at a
+polymorphic marker with 8 calls. Sparse minor alleles can give the test
+little power. Interpret departures alongside evidence for dropout,
+paralogy, relatives, admixture, sex linkage or other biological and
+technical causes.
+
+For exploratory structure analysis, compare a panel with no HWE exclusions
+with one or more defensible within-stratum rules. Start each comparison from
+the same pre-HWE GDS panel. For an interactive run, the saved evidence tables
+reflect the cutoffs chosen at the prompts. For a scripted run, record the
+p-value cutoff, adjustment and stratum rule in the function call. Check which
+markers and downstream results change.
 
 ### Screen for candidate sex-linked markers
 

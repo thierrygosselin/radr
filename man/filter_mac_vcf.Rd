@@ -2,7 +2,7 @@
 % Please edit documentation in R/filter_mac_vcf.R
 \name{filter_mac_vcf}
 \alias{filter_mac_vcf}
-\title{Filter low-MAC variants in a VCF using bcftools (AC-based)}
+\title{Filter VCF variants by minor allele count}
 \usage{
 filter_mac_vcf(
   vcf,
@@ -17,22 +17,27 @@ filter_mac_vcf(
 }
 \arguments{
 \item{vcf}{(character)
-Path to the input VCF (\code{.vcf} or \code{.vcf.gz}).}
+Path to the input VCF (\code{.vcf} or \code{.vcf.gz}) with at least
+one sample and a \code{FORMAT/GT} header definition.}
 
 \item{mac.threshold}{(integer)
-Minimum ALT allele count required to keep a variant.
-Variants where all ALT alleles have \code{AC < mac.threshold} are removed.
+Inclusive minimum minor allele count, a non-negative whole number.
+A threshold of zero retains all records with at least one called allele.
 Default: \code{mac.threshold = 4L}.}
 
 \item{out.vcf}{(optional, character)
-Output VCF filename for MAC-filtered variants.
+Output path for records passing the MAC filter. Relative paths are
+resolved from the input VCF directory. Output paths, including their index
+files, must be distinct from the input VCF and its index files.
 If \code{NULL}, the function generates a filename from the input VCF root by
 appending \code{".mac.vcf"} and \code{".gz"} when \code{compress = TRUE}.
 Default: \code{out.vcf = NULL}.}
 
 \item{blacklist.file}{(optional, character)
-Path to a TSV file storing low-MAC variants (\code{CHROM}, \code{POS},
-\code{ID}).
+Path to a headerless TSV file listing excluded variants (\code{CHROM},
+\code{POS}, \code{ID}). Relative paths are resolved from the input VCF
+directory. A companion file ending in \code{"_reasons.tsv"} records the
+exclusion reasons.
 If \code{NULL}, the function generates a filename from the VCF root by
 appending \code{".mac_blacklist.tsv"}.
 Default: \code{blacklist.file = NULL}.}
@@ -48,6 +53,8 @@ Default: \code{compress = TRUE}.}
 
 \item{index}{(logical)
 Index the output VCF with tabix when \code{compress = TRUE}.
+A run that would leave an existing index out of date requires a different
+output VCF path.
 Default: \code{index = TRUE}.}
 
 \item{verbose}{(logical)
@@ -57,34 +64,45 @@ Default: \code{verbose = TRUE}.}
 \value{
 Invisibly returns a list with:
 \itemize{
-\item \code{mac.vcf} – path to the MAC-filtered VCF;
-\item \code{blacklist} – path to the low-MAC variant list;
-\item \code{log} – path to the bcftools log file.
+\item \code{mac.vcf} – path to the VCF filtered on minor allele count;
+\item \code{blacklist} – path to the excluded variant list;
+\item \code{log} – path to the bcftools log file;
+\item \code{blacklist.audit} – path to the TSV with columns
+\code{CHROM}, \code{POS}, \code{ID}, \code{REF}, \code{ALT},
+\code{AC} (ALT counts in VCF allele order), \code{AN},
+\code{REF_AC}, \code{MAC}, and \code{REASON}.
 }
 }
 \description{
-Wrapper around \code{bcftools view} and \code{bcftools query} to:
+Count allele copies from the genotypes of all samples in a VCF, retain
+records meeting a minimum minor allele count (MAC), and write a blacklist
+of rejected records.
+}
+\details{
 \itemize{
-\item keep only variants with at least one ALT allele having a
-minor-allele count (MAC) above a user-defined threshold, and
-\item generate a blacklist of low-MAC variants.
+\item At a biallelic site, \eqn{MAC = \min(AC, AN - AC)}{MAC = min(AC, AN - AC)}, where
+\code{AC} is the ALT copy count and \code{AN} is the total number
+of called allele copies. A site with 1 REF and 7 ALT copies has MAC 1.
+\item At a multiallelic site, MAC is the smallest count among the
+declared REF and ALT alleles, including alleles with zero copies.
+Reference-only records have MAC zero when at least one copy is called.
+\item Counts are pooled across the input samples. Each called allele
+in \code{FORMAT/GT} contributes one copy, including called alleles in
+partial genotypes such as \code{./1}. Missing alleles contribute zero
+copies.
+\item The output VCF has \code{INFO/AC} and \code{INFO/AN} recalculated
+from its genotypes. Sample order, genotype calls, and other annotations
+are retained. Other allele-frequency tags, if present, keep their input
+values.
 }
 
-The filter is implemented using the \code{INFO/AC} field written by the
-variant caller. For multi-ALT sites, the bcftools expression
-\code{INFO/AC >= mac.threshold} evaluates to \code{TRUE} if any ALT allele
-has \code{AC >= mac.threshold}. Variants that do not satisfy this condition
-are considered low-MAC and are blacklisted.
+The reason audit uses \code{no_called_alleles} for records with zero
+called copies or an absent GT field, and \code{below_mac_threshold} for
+records whose MAC is below the cutoff.
 
-The function assumes that \code{INFO/AC} (and \code{INFO/AN} if present)
-come from a recent calling step and are still valid (i.e. no sample
-subsetting has occurred since calling). It does not recalculate AC/AN;
-it only uses the INFO fields already in the VCF.
-
-This is a lightweight, VCF-level pre-filter that is particularly useful
-to slim down large, noisy VCFs (e.g. per-scaffold outputs) before merging
-or importing into a GDS. For GDS-level MAC filtering based on genotypes,
-see \code{\link{filter_ma}}.
+Use this filter to reduce per-scaffold VCFs before merging or importing
+into a GDS. Recalculate MAC after sample removal or genotype masking
+with \code{\link{filter_ma}} on the resulting GDS panel.
 
 \strong{Filter target:} VCF variants.
 }

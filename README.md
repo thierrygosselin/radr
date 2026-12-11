@@ -6,8 +6,8 @@
 [![Project Status: Active – The project has reached a stable, usable
 state and is being actively
 developed.](http://www.repostatus.org/badges/latest/active.svg)](http://www.repostatus.org/#active)
-[![packageversion](https://img.shields.io/badge/Package%20version-0.0.0.1-orange.svg)](commits/main)
-[![Last-changedate](https://img.shields.io/badge/last%20change-2026--11--22-brightgreen.svg)](/commits/main)
+[![packageversion](https://img.shields.io/badge/Package%20version-0.0.0.2-orange.svg)](commits/main)
+[![Last-changedate](https://img.shields.io/badge/last%20change-2026--12--11-brightgreen.svg)](/commits/main)
 <!-- badges: end -->
 
 ## Origin of the name
@@ -57,6 +57,14 @@ after samples or markers are removed, strata-aware summaries, and
 explicit warnings when technical structure may affect biological
 interpretation. It does not assume that upstream genotyping produced a
 uniformly complete or perfectly balanced dataset.
+
+**Direct minor allele counts.** For each biallelic SNP, `filter_ma()`
+counts observed REF and ALT copies in the active GDS panel and uses the
+smaller count as MAC. A MAC cutoff of 3 requires at least three observed
+minor allele copies at that SNP. Genotype-based MAF divides MAC by the
+number of observed allele copies at the same SNP. [How allele filters
+are
+calculated](https://thierrygosselin.github.io/radr/reference/filter_ma.html).
 
 ## Installation
 
@@ -180,8 +188,8 @@ Until a dedicated publication or DOI is available, cite the version and,
 for a development build, record the Git commit and access date:
 
 > Gosselin, T. (2026). *radr: Explore, diagnose and filter genomic
-> data*. R package version 0.0.0.1.
-> <https://github.com/thierrygosselin/radr>. Accessed 2026-11-22.
+> data*. R package version 0.0.0.2.
+> <https://github.com/thierrygosselin/radr>. Accessed 2026-12-11.
 
 ## Website and support
 

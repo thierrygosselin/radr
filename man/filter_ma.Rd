@@ -2,7 +2,7 @@
 % Please edit documentation in R/filter_ma.R
 \name{filter_ma}
 \alias{filter_ma}
-\title{MAC, MAF and MAD filter}
+\title{Filter markers by minor allele count, frequency or depth}
 \usage{
 filter_ma(
   data,
@@ -25,8 +25,8 @@ the calling function.}
 session may display diagnostics and ask for thresholds.
 Default: \code{interactive.filter = TRUE}.}
 
-\item{ma.stats}{(optional, character) The statistic of the alternate (minor)
-allele to keep a SNP (see details). Options are: \code{"mac", "maf", "mad"}.
+\item{ma.stats}{(optional, character) The minor-allele statistic used to keep
+a SNP. Options are: \code{"mac", "maf", "mad"}.
 Default: \code{ma.stats = "mac"}.}
 
 \item{filter.ma}{(optional, integer or double) The threshold to
@@ -35,16 +35,10 @@ blacklist a marker (see Details). For example, \code{ma.stats = "mac"} and
 below 3. The threshold is applied globally and independently to every SNP.
 Default: \code{filter.ma = NULL}.}
 
-\item{calibrate.alleles}{(character) When ancestral allele
-information is not available, REF / ALT alleles can be calibrated using
-alleles count or depth (sequencing coverage for REF and ALT alleles).
-Removing individuals will impact REF/ALT alleles. Ideally,
-it should be based on observed read depth, when this information is available
-for both alleles. By selecting \code{calibrate.alleles = "depth"}, radr will
-check if the information is available, if not, it will use
-\code{calibrate.alleles = "count"}.
-Using \code{calibrate.alleles = "ancestral"} will turn off calibration and
-use the information preset available in the data.
+\item{calibrate.alleles}{(character) Use \code{"count"} for genotype-based
+MAF or \code{"depth"} for the allele-read fraction when depths are
+available. The current GDS filter expects calibrated minor-allele
+statistics, so use one of these two settings for filtering.
 Default: \code{calibrate.alleles = "depth"}.}
 
 \item{keep.biallelic}{(logical) Keep only biallelic variants (REF + 1 ALT)
@@ -69,16 +63,17 @@ functions.}
 \value{
 The filtered data in the same representation as the input. For GDS
 input, the function updates the \code{FILTERS} field in the marker metadata,
-synchronizes the active variants, and returns the GDS connection. The GDS
+removes the newly blacklisted markers from the active selection, and returns
+the GDS connection. The GDS
 file on disk is therefore modified. For tidy input, it returns a filtered
 tibble. Diagnostic tables, figures, blacklists, whitelists, and filtering
 parameters are written to the function output folder when applicable.
 }
 \description{
 Remove or blacklist markers using the global minor allele count
-(MAC), minor allele frequency (MAF), or minor allele depth (MAD). These
-statistics can help remove weakly supported variants, sequencing or
-genotyping noise, and markers with very low polymorphism.
+(MAC), minor allele frequency (MAF), or minor allele depth (MAD). In MAC
+mode, the cutoff is applied directly to the number of observed minor allele
+copies at each marker in the active genotype panel.
 
 Filtering rare alleles also changes the allele-frequency spectrum. This can
 bias analyses that depend on that spectrum, including population structure,
@@ -91,10 +86,40 @@ that matches the intended analysis, and report it explicitly.
 The statistic is computed globally across the active individuals. Strata or
 population labels are not used.
 }
-\note{
-Thanks to Charles Perrier and Jeremy Gaudin for very useful comments
-on previous version of this function.
+\section{How MAC, MAF and MAD are calculated}{
+
+For a biallelic GDS marker, let \eqn{n_\mathrm{REF}}{n_REF} and
+\eqn{n_\mathrm{ALT}}{n_ALT} be the allele counts from the active genotype
+calls. Their sum is the observed allele number \eqn{AN}. A diploid
+heterozygote contributes one copy of each allele, and a homozygote
+contributes two copies of one allele. Missing alleles contribute zero
+copies. With complete diploid calls or fully missing genotypes,
+\eqn{AN = 2n_\mathrm{called}}{AN = 2 * n_called} for that marker.
+
+\itemize{
+\item \strong{MAC} is
+\eqn{\min(n_\mathrm{REF}, n_\mathrm{ALT})}{min(n_REF, n_ALT)}.
+With \code{ma.stats = "mac", filter.ma = 3}, a marker must have at least
+three observed copies of its minor allele. This calculation uses genotype
+counts under both count and depth calibration.
+\item \strong{Genotype MAF} is \eqn{MAC / AN} when \eqn{AN > 0}. Use
+\code{ma.stats = "maf", calibrate.alleles = "count"} to filter on this
+frequency. The denominator is recalculated for each marker.
+\item \strong{MAD} is \eqn{\min(D_\mathrm{REF}, D_\mathrm{ALT})}{min(D_REF, D_ALT)},
+where \eqn{D_\mathrm{REF}}{D_REF} and \eqn{D_\mathrm{ALT}}{D_ALT} are the
+REF and ALT read depths summed across active samples. MAD filtering
+requires \code{calibrate.alleles = "depth"} and allele depths. With
+\code{ma.stats = "maf"} and the default \code{calibrate.alleles = "depth"},
+the filter uses
+\eqn{MAD / (D_\mathrm{REF} + D_\mathrm{ALT})}{MAD / (D_REF + D_ALT)}
+when allele depths are available. Otherwise, it uses genotype MAF.
 }
+
+Markers at the cutoff pass the minor-allele criterion. Use
+\code{\link{filter_genotyping}} to set a separate missingness limit.
+Recalculate these statistics after sample removal or genotype masking.
+}
+
 \section{Why is the statistic computed globally?}{
 
 Applying a separate threshold within each stratum makes marker retention
@@ -105,63 +130,55 @@ data for particular patterns of differentiation. These effects can bias
 downstream comparisons among populations.
 
 For this reason, \code{filter_ma()} applies one criterion to each marker using
-all active individuals and without consulting population labels. This does
-not make every threshold unbiased. Global filtering still changes the
+all active individuals. Global filtering changes the
 allele-frequency spectrum, and a globally retained allele may occur mostly
 in one stratum. The appropriate threshold therefore depends on the data and
 the intended analysis.
 }
 
-\section{MAC, MAF or MAD?}{
+\section{How missing calls affect the cutoff}{
 
-\strong{MAC} is the preferred general-purpose choice in radr. A fixed count
-threshold asks for the same minimum number of observed minor alleles at every
-marker. In contrast, a fixed MAF threshold corresponds to different allele
-counts when the number of successfully genotyped individuals varies among
-markers.
+A fixed MAC cutoff sets the same minimum observed count for every marker.
+A fixed genotype MAF cutoff sets a proportion of the allele copies
+observed at each marker. In RADseq data, allele dropout, read depth,
+library effects and genotype calling can change the denominator from
+marker to marker.
 
-This is especially relevant for RADseq data. Restriction-site polymorphism,
-variation in read depth, allele dropout, library effects, and genotype
-calling can produce marker-specific missingness. Because MAF uses the number
-of observed chromosomes as its denominator, two markers with the same minor
-allele count can fall on opposite sides of a MAF threshold solely because
-their missing-data rates differ.
-
-Consider 36 diploid individuals and three SNPs with the same minor allele
-count but different numbers of genotyped individuals:
+Consider a panel of 36 diploid individuals in which each of these SNPs
+has three observed copies of the minor allele.
 
 \itemize{
-\item \code{SNP: genotyped individuals: major/minor allele counts: MAF}
-\item SNP1: 36: 69/3: 0.0417
-\item SNP2: 30: 57/3: 0.0500
-\item SNP3: 24: 45/3: 0.0625
+\item SNP1 has 36 called individuals and MAF = 3/72 = 0.0417.
+\item SNP2 has 30 called individuals and MAF = 3/60 = 0.0500.
+\item SNP3 has 24 called individuals and MAF = 3/48 = 0.0625.
 }
 
-Each marker has three copies of the minor allele. With
-\code{filter.ma = 0.05}, SNP1 is removed because its MAF is below 0.05,
-whereas SNP2 and SNP3 are retained. With a MAC threshold of 3, all three are
-treated identically and retained. MAC does not preserve the allele-frequency
-spectrum, but it avoids changing the effective count criterion from one
-marker to another as missingness changes.
+All three markers pass MAC of at least 3. At a genotype MAF cutoff of
+0.05, SNP1 is excluded and SNP2 and SNP3 pass.
+}
 
-\strong{MAF} remains useful when a frequency threshold is scientifically
-required or when marker call rates are sufficiently uniform. Its dependence
-on the observed denominator should be considered and reported. With
-\code{calibrate.alleles = "depth"}, MAF identifies the less abundant allele
-from total allele depth. With \code{calibrate.alleles = "count"}, it uses
-observed allele counts. If depth information is unavailable, the function
-falls back to the count-calibrated MAF. Although both MAF estimates may be
-reported as diagnostics, only the estimate selected by
-\code{calibrate.alleles} is used for filtering.
+\section{Choosing and auditing a cutoff}{
 
-\strong{MAD} uses the total read support for the less abundant allele. It can
-identify variants that pass a count threshold but whose minor allele is
-supported by very little sequence coverage. For example, two markers may
-both have MAC = 4. If the minor allele has total depths of 4 and 32 reads,
-respectively, a MAD threshold of 5 removes the first marker and retains the
-second. MAD is therefore a read-support filter, not a replacement for MAC or
-MAF. It is available only when allele-depth information is present, and its
-interpretation depends on library depth and genotype-calling properties.
+In stickleback RADseq data, Roesti et al. (2012) found that abundant rare
+variants could lower estimated background differentiation and change the
+prominence of peaks in genome scans. Their example used a minimum of four
+minor allele copies pooled across samples. Choose cutoffs for the analysis
+at hand. Rare variants can carry information about demography or private
+alleles, and both MAC and MAF filters alter the retained frequency spectrum.
+Linck and Battey (2019) show that MAF thresholds can also change inferred
+population structure.
+
+Inspect \file{ma.global.tsv} for \code{MAC_GLOBAL_CORR} and
+\code{MAF_GLOBAL_COUNT_CORR}, and for \code{MAD_GLOBAL_CORR} and
+\code{MAF_GLOBAL_DEPTH_CORR} when available. The MAF column in
+\file{mac.helper.table.tsv} gives a complete-call equivalent using the
+active sample size. GDS filtering uses the intersection of the current
+selection and saved whitelists. Statistics
+and identifier audit files describe that selection, and variants outside
+it keep their existing blacklist status. Filter history counts describe
+the saved panel and record the evaluated sample and marker counts separately.
+Resolve technical replicates first if each biological individual should
+contribute only one sample record.
 }
 
 \section{Advanced mode}{
@@ -237,7 +254,8 @@ maf_genome <- radr::filter_ma(
   data = maf_genome,
   interactive.filter = FALSE,
   ma.stats = "maf",
-  filter.ma = 0.01
+  filter.ma = 0.01,
+  calibrate.alleles = "count"
 )
 
 # MAD requires allele-depth information. This example retains markers whose
@@ -261,6 +279,10 @@ Roesti, M., Salzburger, W., & Berner, D. (2012). Uninformative
 polymorphisms bias genome scans for signatures of selection.
 \emph{BMC Evolutionary Biology}, 12, 94.
 \doi{10.1186/1471-2148-12-94}
+}
+\seealso{
+\code{\link{filter_genotyping}}, \code{\link{summarise_genomic_data}},
+\code{\link{filter_hwe}}, \code{\link{filter_mac_vcf}}
 }
 \author{
 Thierry Gosselin \email{thierrygosselin@icloud.com}

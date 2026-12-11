@@ -13,56 +13,147 @@ pi(
   chunk.size = 2000L,
   write.files = TRUE,
   verbose = TRUE,
+  all.sites = FALSE,
+  linkage.group = FALSE,
+  window.size = NULL,
   ...
 )
 }
 \arguments{
-\item{data}{A GDS filepath or open \code{SeqVarGDSClass} object.}
+\item{data}{A genomic data structure (GDS) filepath or open
+\code{SeqVarGDSClass} object.}
 
 \item{strata}{Optional metadata containing \code{INDIVIDUALS} and \code{group.column}.}
 
 \item{group.column}{Metadata column defining strata.}
 
-\item{scale}{Either \code{"per_variant"} or \code{"per_base"}.}
+\item{scale}{Either \code{"per_variant"} (default) or \code{"per_base"}.
+Enabling \code{all.sites} selects \code{"per_base"} when \code{scale} is omitted.}
 
-\item{callable.bases}{Positive callable-base denominator used with
-\code{scale = "per_base"}. A scalar applies to all groups; a named vector can
-provide group-specific denominators.}
+\item{callable.bases}{Positive callable-base denominator for a legacy
+\code{"per_base"} analysis. A scalar applies to all groups. A named vector
+can provide group-specific denominators, including the pooled group
+\code{OVERALL}. With \code{all.sites = TRUE}, the denominator is counted directly.}
 
-\item{chunk.size}{Number of variants read at a time.}
+\item{chunk.size}{Number of site records read at a time.}
 
 \item{write.files}{Write result tables and a plot.}
 
 \item{verbose}{Display progress and summary messages.}
+
+\item{all.sites}{Use observed chromosome-pair counts from diploid biallelic
+single-nucleotide variants and explicit invariant nucleotide records.
+Requires invariant records in the active selection and one record per
+genomic position. Default: \code{FALSE}.}
+
+\item{linkage.group}{Return a summary by chromosome or linkage group.
+Enabled automatically when \code{window.size} is supplied. Default: \code{FALSE}.}
+
+\item{window.size}{Width in base pairs for fixed, non-overlapping windows.
+Default: \code{NULL}. For per-base window or linkage-group estimates, use
+\code{all.sites = TRUE}.}
 
 \item{...}{Common arguments: \code{path.folder} and \code{internal}.}
 }
 \value{
 A \code{pi} object containing \code{marker.statistics},
 \code{population.statistics}, \code{individual.statistics}, \code{plot}, and output
-information.
+information. Spatial summaries are returned in \code{linkage.group.statistics}
+and \code{window.statistics} when requested. In all-sites mode
+\code{COUNT_DIFFERENCES} and \code{COUNT_COMPARISONS} are the raw pair counts,
+\code{N_CALLABLE_BASES} counts sites with at least one comparison, and
+\code{N_VARIABLE_SITES} counts sites with an observed difference within the group.
+Individual heterozygosity is the fraction of called records that are
+heterozygous in the corresponding input mode.
 }
 \description{
-Estimate nucleotide diversity (pi), the mean number of pairwise nucleotide
-differences, from active biallelic variants in a GDS. Estimates are
-calculated independently for each stratum and for the pooled sample using
-the finite-sample correction \verb{2n / (2n - 1)}.
+Estimate nucleotide diversity (\eqn{\pi}{pi}), the mean number of nucleotide
+differences per site between two chromosome copies sampled from the same
+group. Estimates are calculated within each stratum and in the pooled sample,
+across the active genomic data structure (GDS) selection, linkage groups,
+or fixed genomic windows.
 }
 \details{
-With \code{scale = "per_variant"}, pi is averaged across active variant records.
-This describes diversity among the analysed sites and is not a genome-wide
-per-base estimate. With \code{scale = "per_base"}, the sum of pairwise
-differences is divided by \code{callable.bases}; this denominator must come from
-an appropriate callable-genome or callable-target analysis.
+\strong{Within-group comparisons}
+
+For one group at site \eqn{s}, let \eqn{r_s}{r[s]} and \eqn{a_s}{a[s]} be
+the reference and alternate allele counts, and let \eqn{n_s = r_s + a_s}{
+n[s] = r[s] + a[s]} be the number of called chromosome copies. A called
+diploid genotype contributes two copies. If its genotype is missing,
+both copies are omitted. The counts of differing and comparable unordered
+pairs are
+\deqn{D_s = r_s a_s,\qquad C_s = \frac{n_s(n_s - 1)}{2}.}{
+  D[s] = r[s] * a[s] and C[s] = n[s] * (n[s] - 1) / 2.}
+When \eqn{C_s > 0}{C[s] > 0}, the site estimate is
+\deqn{\hat{\pi}_s = \frac{D_s}{C_s}
+  = \frac{n_s}{n_s - 1}\,2p_s(1 - p_s), \qquad p_s = \frac{a_s}{n_s}.}{
+  pi_hat[s] = D[s] / C[s] = (n[s] / (n[s] - 1)) * 2 * p[s] * (1 - p[s]),
+  where p[s] = a[s] / n[s].}
+The factor \eqn{n_s/(n_s - 1)}{n[s] / (n[s] - 1)} accounts for drawing
+two distinct chromosome copies (Nei, 1987, equation 10.5).
+
+\strong{All-sites estimate (\code{all.sites = TRUE})}
+
+For a set of sites \eqn{W}, the function combines pair counts as in pixy
+(Korunes and Samuk, 2021, and the 2022 corrigendum).
+\deqn{\hat{\pi}_W = \frac{\sum_{s \in W} D_s}{\sum_{s \in W} C_s}.}{
+  pi_hat[W] = sum(D[s]) / sum(C[s]) over sites s in W.}
+Sites with more observed chromosome pairs carry more weight. An explicit
+callable invariant site adds zero differences and a positive number of
+comparisons. A window with zero comparisons returns \code{NA}. Keep rare
+variants and callable invariant sites in the analysis selection.
+
+\strong{Variant-panel and supplied-denominator estimates}
+
+With \code{all.sites = FALSE}, the default \code{scale = "per_variant"} gives each
+retained marker record with calls in the group equal weight. For that set of
+marker records \eqn{V}, the estimate is
+\deqn{\hat{\pi}_{\mathrm{panel}} = \frac{\sum_{s \in V}\hat{\pi}_s}{|V|}.}{
+  pi_hat_panel = sum(pi_hat[s]) / number of called marker records in V.}
+With \code{scale = "per_base"} and a supplied \code{callable.bases}, the legacy
+estimator divides this same sum by the independently established number of
+callable bases on the matching target. The marker-panel calculations apply
+the finite-sample correction to expected heterozygosity from
+\code{\link[=summarise_genomic_data]{summarise_genomic_data()}}.
+
+Physical windows start at position 1 and have inclusive endpoints. Empty
+windows are retained. The final window ends at the declared contig length
+when available, or at the last active site. Contig lengths define window
+geometry only. With reduced-representation data the estimate is per callable
+base within the retained loci.
 }
 \examples{
 \dontrun{
 diversity <- radr::pi("study.gds", strata = "sample_metadata.tsv")
+
+gds <- genometranslator::read_vcf(
+  "populations.all.vcf", all.sites = TRUE, filter.haplotype.format = FALSE
+)
+diversity <- radr::pi(
+  gds, strata = "sample_metadata.tsv", all.sites = TRUE,
+  window.size = 50000L, write.files = FALSE
+)
+diversity$linkage.group.statistics
+diversity$window.statistics
+SeqArray::seqClose(gds)
 }
 }
 \references{
 Nei M, Li WH (1979). Mathematical model for studying genetic
-variation in terms of restriction endonucleases. \emph{PNAS}, 76, 5269-5273.
+variation in terms of restriction endonucleases.
+\emph{Proceedings of the National Academy of Sciences}, 76, 5269-5273.
+\doi{10.1073/pnas.76.10.5269}.
+
+Nei M (1987). \emph{Molecular Evolutionary Genetics}.
+Columbia University Press. Equation 10.5.
+
+Korunes KL, Samuk K (2021). pixy: Unbiased estimation of nucleotide
+diversity and divergence in the presence of missing data.
+\emph{Molecular Ecology Resources}, 21, 1359-1368.
+\doi{10.1111/1755-0998.13326}.
+
+Corrigendum (2022). \emph{Molecular Ecology Resources}, 22, 1228-1229.
+\doi{10.1111/1755-0998.13571}.
 }
 \author{
 Thierry Gosselin \email{thierrygosselin@icloud.com}

@@ -2,7 +2,7 @@
 % Please edit documentation in R/beta_estimator.R
 \name{beta_estimator}
 \alias{beta_estimator}
-\title{Estimate population-specific allelic FST}
+\title{Estimate population-specific genetic differentiation}
 \usage{
 beta_estimator(
   data,
@@ -47,8 +47,8 @@ files are written with suffixes \verb{_beta.tsv}, \verb{_within_population.tsv},
 Smaller chunks reduce peak memory use but may increase computation time.
 Default: \code{chunk.size = 10000L}.}
 
-\item{verbose}{Logical. Display progress and a population-specific FST
-summary. Default: \code{verbose = TRUE}.}
+\item{verbose}{Logical. Display progress and a summary of the
+population-specific estimates. Default: \code{verbose = TRUE}.}
 }
 \value{
 A named list containing:
@@ -64,58 +64,78 @@ contributing markers, estimator name, and estimator-specific statistics.}
 }
 }
 \description{
-Estimates the population-specific allelic FST of Weir and Goudet (2017),
-\eqn{\beta^i_{WT}}. Each value measures the differentiation of one population
-relative to the complete set of populations included in the analysis.
+Estimate the population-specific fixation index (\eqn{F_{ST}}) of Weir and
+Goudet (2017). Each estimate compares allele matching within one population
+with a reference derived from all pairs of populations in the analysis.
 
-Use a quality-controlled, filtered dataset. This function does not perform
-quality filtering, LD pruning, or sample removal. It requires diploid,
-biallelic alternate-allele dosage (\code{ALT_DOSAGE}: 0, 1, 2, or \code{NA}). For GDS
-input, biallelic status is checked before genotype chunks are read.
+Use a quality-controlled genomic data structure (GDS) file. The estimator
+requires diploid, biallelic alternate-allele dosages of 0, 1, 2, or \code{NA}.
+The function checks biallelic status before reading genotype chunks.
 
 The estimator uses only markers with at least one observed genotype in every
-included population. This common-marker requirement does not modify the GDS
-file. It ensures that all reported population estimates use the
-same loci and the same population reference.
+included population. Within this common set of eligible markers, joint
+genotype calls can vary across individual pairs.
 }
 \details{
-With \code{random.mating = FALSE}, allelic matching for individuals \eqn{j} and
-\eqn{k} is calculated from
-their alternate-allele dosages across jointly observed markers. At a marker,
-matching is 1 for the same homozygote, 0 for opposite homozygotes, and 0.5
-when at least one individual is heterozygous. Missing genotypes are omitted
-separately for each pair of individuals.
+\strong{Allelic matching (\code{random.mating = FALSE})}
 
-Let \eqn{M_W^i} be the mean matching between distinct individuals within
-population \eqn{i}, and \eqn{M_B} the equally weighted mean matching across
-every distinct pair of populations. Population-specific allelic FST is
-\deqn{\beta^i_{WT} = \frac{M_W^i-M_B}{1-M_B}.}
-This dosage-based matching formulation follows \code{hierfstat::fs.dosage()} and
-does not require random mating within populations.
+Let \eqn{g_{\ell j}}{g[l,j]} be the alternate-allele dosage of individual
+\eqn{j} at locus \eqn{\ell}{l}. For distinct individuals \eqn{j} and
+\eqn{k} with calls at that locus, the proportion of matching allele pairs is
+\deqn{m_{\ell,jk} = \frac{g_{\ell j}g_{\ell k} +
+  (2-g_{\ell j})(2-g_{\ell k})}{4}.}{
+  m[l,jk] = (g[l,j] * g[l,k] + (2 - g[l,j]) * (2 - g[l,k])) / 4.}
+Matching is 1 for the same homozygote, 0 for opposite homozygotes, and 0.5
+when at least one individual is heterozygous (Goudet et al., 2018).
 
-With \code{random.mating = TRUE}, within-population gene diversity is estimated
-from sample allele frequencies with the finite-sample correction used by
-\code{hierfstat::betas()}. Population-specific allelic FST is then
-\deqn{\beta^i_{WT} = 1 - \frac{\sum_l H_{W,li}}{\sum_l H_{B,l}}.}
-Here, random mating is an assumption about mating and the union of gametes
-within each \code{STRATA}; it is not simply a description of how samples were
-collected. The assumption can be violated by inbreeding, self-fertilization,
-assortative mating, close-family sampling, recent admixture, or hidden
-population subdivision. These processes can cause observed genotype
-frequencies to differ from the Hardy-Weinberg proportions predicted by
-allele frequencies. The allele-frequency and matching formulations therefore
-answer closely related, but not identical, questions and can produce
-different estimates.
+First average over jointly observed loci for each individual pair. Then
+average the informative individual pairs with equal weight inside each
+population and each pair of populations. Let \eqn{M_S^i}{M_S[i]} be
+the within-population mean for population \eqn{i}, and \eqn{M_B} the
+equally weighted mean of the between-population pair means. The estimate
+from genotypic data is
+\deqn{\hat{\beta}^{i}_{ST} = \frac{M_S^i - M_B}{1 - M_B}.}{
+  beta_hat_ST[i] = (M_S[i] - M_B) / (1 - M_B).}
+This is the genotypic estimator in Weir and Goudet (2017, Table 3),
+as implemented in \code{hierfstat::fs.dosage()}.
 
-The reference is defined by the sampled population set. Adding, removing, or
-pairing populations changes that reference. Negative estimates are valid and
-indicate less within-population allele matching than the sampled reference.
+\strong{Allele-frequency estimator (\code{random.mating = TRUE})}
+
+Let \eqn{p_{\ell i}}{p[l,i]} be the alternate-allele frequency among
+\eqn{n_{\ell i}}{n[l,i]} called chromosome copies (two per called
+individual) at locus \eqn{\ell}{l} in population \eqn{i}. The within-population
+gene diversity includes a correction for finite sample size.
+\deqn{H_{W,\ell i} = \frac{n_{\ell i}}{n_{\ell i}-1}
+  2p_{\ell i}(1-p_{\ell i}).}{
+  H_W[l,i] = (n[l,i] / (n[l,i] - 1)) * 2 * p[l,i] * (1 - p[l,i]).}
+For \eqn{K} included populations, the between-population gene diversity
+at a locus is the mean probability of drawing different alleles from two
+populations, with equal weight for each unordered population pair.
+\deqn{H_{B,\ell} = \frac{2}{K(K-1)} \sum_{i<j}
+  [p_{\ell i}(1-p_{\ell j}) + (1-p_{\ell i})p_{\ell j}].}{
+  H_B[l] = mean over i < j of (p[l,i] * (1 - p[l,j]) + (1 - p[l,i]) * p[l,j]).}
+The function forms a single ratio from the sums over eligible loci.
+\deqn{\hat{\beta}^{i}_{WT} = 1 - \frac{\sum_\ell H_{W,\ell i}}{\sum_\ell H_{B,\ell}}.}{
+  beta_hat_WT[i] = 1 - sum(H_W[,i]) / sum(H_B).}
+This is the allelic estimator in Weir and Goudet (2017, Table 3),
+as implemented in \code{hierfstat::betas()} on the eligible markers. Use this
+mode when random mating within groups is a reasonable assumption. This
+formulation can count two distinct allele copies from the same individual.
+The two estimators can therefore differ even with complete genotype calls.
+
+The included populations define the reference. Changing that set changes
+the reference, even for populations present in both analyses. A negative
+estimate indicates less allele matching within the focal population than
+in the between-population reference.
+A finite estimate requires positive between-population diversity. The
+default also requires at least one pair of distinct individuals with
+jointly observed loci in each population.
 
 Filtering should address genotyping quality, problematic samples, batch
 effects, duplicated or structurally unsuitable markers, and the intended
-dependence among loci. However, Weir and Goudet (2017) recommend including
-rare variants for this estimator; filtering loci solely by allele frequency
-can alter the estimate.
+dependence among loci. Rare and private alleles can contribute to
+population-specific differentiation. Filtering by allele frequency changes
+the set of loci contributing to the estimate.
 
 GDS genotypes are processed by marker chunks and are not expanded into one
 complete individual-by-marker tidy table. With \code{random.mating = FALSE}, exact
@@ -154,6 +174,10 @@ structure and relatedness. \emph{Genetics}, 206, 2085-2103.
 
 Goudet, J., Kay, T. and Weir, B. S. (2018). How to estimate kinship.
 \emph{Molecular Ecology}, 27, 4121-4135. \doi{10.1111/mec.14833}
+
+Goudet, J. (2005). hierfstat, a package for R to compute and test hierarchical
+F-statistics. \emph{Molecular Ecology Notes}, 5, 184-186.
+\doi{10.1111/j.1471-8286.2004.00828.x}
 }
 \author{
 Thierry Gosselin \email{thierrygosselin@icloud.com}

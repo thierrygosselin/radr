@@ -61,6 +61,12 @@ when technical structure may affect biological interpretation. It does not
 assume that upstream genotyping produced a uniformly complete or perfectly
 balanced dataset.
 
+**Direct minor allele counts.** For each biallelic SNP, `filter_ma()` counts
+observed REF and ALT copies in the active GDS panel and uses the smaller
+count as MAC. A MAC cutoff of 3 requires at least three observed minor allele
+copies at that SNP. Genotype-based MAF divides MAC by the number of observed
+allele copies at the same SNP. [How allele filters are calculated](https://thierrygosselin.github.io/radr/reference/filter_ma.html).
+
 ## Installation
 
 Starting from a basic R installation, install the CRAN installer and required

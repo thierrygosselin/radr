@@ -1,10 +1,10 @@
 # Minor Allele Count filtering
 #' @name filter_ma
-#' @title MAC, MAF and MAD filter
+#' @title Filter markers by minor allele count, frequency or depth
 #' @description Remove or blacklist markers using the global minor allele count
-#' (MAC), minor allele frequency (MAF), or minor allele depth (MAD). These
-#' statistics can help remove weakly supported variants, sequencing or
-#' genotyping noise, and markers with very low polymorphism.
+#' (MAC), minor allele frequency (MAF), or minor allele depth (MAD). In MAC
+#' mode, the cutoff is applied directly to the number of observed minor allele
+#' copies at each marker in the active genotype panel.
 #'
 #' Filtering rare alleles also changes the allele-frequency spectrum. This can
 #' bias analyses that depend on that spectrum, including population structure,
@@ -17,8 +17,8 @@
 #' The statistic is computed globally across the active individuals. Strata or
 #' population labels are not used.
 
-#' @param ma.stats (optional, character) The statistic of the alternate (minor)
-#' allele to keep a SNP (see details). Options are: \code{"mac", "maf", "mad"}.
+#' @param ma.stats (optional, character) The minor-allele statistic used to keep
+#' a SNP. Options are: \code{"mac", "maf", "mad"}.
 #' Default: \code{ma.stats = "mac"}.
 
 #' @param filter.ma (optional, integer or double) The threshold to
@@ -28,16 +28,10 @@
 #' Default: \code{filter.ma = NULL}.
 
 
-#' @param calibrate.alleles (character) When ancestral allele
-#' information is not available, REF / ALT alleles can be calibrated using
-#' alleles count or depth (sequencing coverage for REF and ALT alleles).
-#' Removing individuals will impact REF/ALT alleles. Ideally,
-#' it should be based on observed read depth, when this information is available
-#' for both alleles. By selecting \code{calibrate.alleles = "depth"}, radr will
-#' check if the information is available, if not, it will use
-#' \code{calibrate.alleles = "count"}.
-#' Using \code{calibrate.alleles = "ancestral"} will turn off calibration and
-#' use the information preset available in the data.
+#' @param calibrate.alleles (character) Use \code{"count"} for genotype-based
+#' MAF or \code{"depth"} for the allele-read fraction when depths are
+#' available. The current GDS filter expects calibrated minor-allele
+#' statistics, so use one of these two settings for filtering.
 #' Default: \code{calibrate.alleles = "depth"}.
 
 #' @param keep.biallelic (logical) Keep only biallelic variants (REF + 1 ALT)
@@ -52,6 +46,38 @@
 
 #' @inheritParams radr_common_arguments
 
+#' @section How MAC, MAF and MAD are calculated:
+#' For a biallelic GDS marker, let \eqn{n_\mathrm{REF}}{n_REF} and
+#' \eqn{n_\mathrm{ALT}}{n_ALT} be the allele counts from the active genotype
+#' calls. Their sum is the observed allele number \eqn{AN}. A diploid
+#' heterozygote contributes one copy of each allele, and a homozygote
+#' contributes two copies of one allele. Missing alleles contribute zero
+#' copies. With complete diploid calls or fully missing genotypes,
+#' \eqn{AN = 2n_\mathrm{called}}{AN = 2 * n_called} for that marker.
+#'
+#' \itemize{
+#' \item \strong{MAC} is
+#' \eqn{\min(n_\mathrm{REF}, n_\mathrm{ALT})}{min(n_REF, n_ALT)}.
+#' With \code{ma.stats = "mac", filter.ma = 3}, a marker must have at least
+#' three observed copies of its minor allele. This calculation uses genotype
+#' counts under both count and depth calibration.
+#' \item \strong{Genotype MAF} is \eqn{MAC / AN} when \eqn{AN > 0}. Use
+#' \code{ma.stats = "maf", calibrate.alleles = "count"} to filter on this
+#' frequency. The denominator is recalculated for each marker.
+#' \item \strong{MAD} is \eqn{\min(D_\mathrm{REF}, D_\mathrm{ALT})}{min(D_REF, D_ALT)},
+#' where \eqn{D_\mathrm{REF}}{D_REF} and \eqn{D_\mathrm{ALT}}{D_ALT} are the
+#' REF and ALT read depths summed across active samples. MAD filtering
+#' requires \code{calibrate.alleles = "depth"} and allele depths. With
+#' \code{ma.stats = "maf"} and the default \code{calibrate.alleles = "depth"},
+#' the filter uses
+#' \eqn{MAD / (D_\mathrm{REF} + D_\mathrm{ALT})}{MAD / (D_REF + D_ALT)}
+#' when allele depths are available. Otherwise, it uses genotype MAF.
+#' }
+#'
+#' Markers at the cutoff pass the minor-allele criterion. Use
+#' \code{\link{filter_genotyping}} to set a separate missingness limit.
+#' Recalculate these statistics after sample removal or genotype masking.
+#'
 #' @section Why is the statistic computed globally?:
 #' Applying a separate threshold within each stratum makes marker retention
 #' depend on stratum sample size, missingness, and allele-frequency differences.
@@ -61,61 +87,51 @@
 #' downstream comparisons among populations.
 #'
 #' For this reason, \code{filter_ma()} applies one criterion to each marker using
-#' all active individuals and without consulting population labels. This does
-#' not make every threshold unbiased. Global filtering still changes the
+#' all active individuals. Global filtering changes the
 #' allele-frequency spectrum, and a globally retained allele may occur mostly
 #' in one stratum. The appropriate threshold therefore depends on the data and
 #' the intended analysis.
 #'
-#' @section MAC, MAF or MAD?:
-#' \strong{MAC} is the preferred general-purpose choice in radr. A fixed count
-#' threshold asks for the same minimum number of observed minor alleles at every
-#' marker. In contrast, a fixed MAF threshold corresponds to different allele
-#' counts when the number of successfully genotyped individuals varies among
-#' markers.
+#' @section How missing calls affect the cutoff:
+#' A fixed MAC cutoff sets the same minimum observed count for every marker.
+#' A fixed genotype MAF cutoff sets a proportion of the allele copies
+#' observed at each marker. In RADseq data, allele dropout, read depth,
+#' library effects and genotype calling can change the denominator from
+#' marker to marker.
 #'
-#' This is especially relevant for RADseq data. Restriction-site polymorphism,
-#' variation in read depth, allele dropout, library effects, and genotype
-#' calling can produce marker-specific missingness. Because MAF uses the number
-#' of observed chromosomes as its denominator, two markers with the same minor
-#' allele count can fall on opposite sides of a MAF threshold solely because
-#' their missing-data rates differ.
-#'
-#' Consider 36 diploid individuals and three SNPs with the same minor allele
-#' count but different numbers of genotyped individuals:
+#' Consider a panel of 36 diploid individuals in which each of these SNPs
+#' has three observed copies of the minor allele.
 #'
 #' \itemize{
-#' \item \code{SNP: genotyped individuals: major/minor allele counts: MAF}
-#' \item SNP1: 36: 69/3: 0.0417
-#' \item SNP2: 30: 57/3: 0.0500
-#' \item SNP3: 24: 45/3: 0.0625
+#' \item SNP1 has 36 called individuals and MAF = 3/72 = 0.0417.
+#' \item SNP2 has 30 called individuals and MAF = 3/60 = 0.0500.
+#' \item SNP3 has 24 called individuals and MAF = 3/48 = 0.0625.
 #' }
 #'
-#' Each marker has three copies of the minor allele. With
-#' \code{filter.ma = 0.05}, SNP1 is removed because its MAF is below 0.05,
-#' whereas SNP2 and SNP3 are retained. With a MAC threshold of 3, all three are
-#' treated identically and retained. MAC does not preserve the allele-frequency
-#' spectrum, but it avoids changing the effective count criterion from one
-#' marker to another as missingness changes.
+#' All three markers pass MAC of at least 3. At a genotype MAF cutoff of
+#' 0.05, SNP1 is excluded and SNP2 and SNP3 pass.
+
+#' @section Choosing and auditing a cutoff:
+#' In stickleback RADseq data, Roesti et al. (2012) found that abundant rare
+#' variants could lower estimated background differentiation and change the
+#' prominence of peaks in genome scans. Their example used a minimum of four
+#' minor allele copies pooled across samples. Choose cutoffs for the analysis
+#' at hand. Rare variants can carry information about demography or private
+#' alleles, and both MAC and MAF filters alter the retained frequency spectrum.
+#' Linck and Battey (2019) show that MAF thresholds can also change inferred
+#' population structure.
 #'
-#' \strong{MAF} remains useful when a frequency threshold is scientifically
-#' required or when marker call rates are sufficiently uniform. Its dependence
-#' on the observed denominator should be considered and reported. With
-#' \code{calibrate.alleles = "depth"}, MAF identifies the less abundant allele
-#' from total allele depth. With \code{calibrate.alleles = "count"}, it uses
-#' observed allele counts. If depth information is unavailable, the function
-#' falls back to the count-calibrated MAF. Although both MAF estimates may be
-#' reported as diagnostics, only the estimate selected by
-#' \code{calibrate.alleles} is used for filtering.
-#'
-#' \strong{MAD} uses the total read support for the less abundant allele. It can
-#' identify variants that pass a count threshold but whose minor allele is
-#' supported by very little sequence coverage. For example, two markers may
-#' both have MAC = 4. If the minor allele has total depths of 4 and 32 reads,
-#' respectively, a MAD threshold of 5 removes the first marker and retains the
-#' second. MAD is therefore a read-support filter, not a replacement for MAC or
-#' MAF. It is available only when allele-depth information is present, and its
-#' interpretation depends on library depth and genotype-calling properties.
+#' Inspect \file{ma.global.tsv} for \code{MAC_GLOBAL_CORR} and
+#' \code{MAF_GLOBAL_COUNT_CORR}, and for \code{MAD_GLOBAL_CORR} and
+#' \code{MAF_GLOBAL_DEPTH_CORR} when available. The MAF column in
+#' \file{mac.helper.table.tsv} gives a complete-call equivalent using the
+#' active sample size. GDS filtering uses the intersection of the current
+#' selection and saved whitelists. Statistics
+#' and identifier audit files describe that selection, and variants outside
+#' it keep their existing blacklist status. Filter history counts describe
+#' the saved panel and record the evaluated sample and marker counts separately.
+#' Resolve technical replicates first if each biological individual should
+#' contribute only one sample record.
 
 #' @section Advanced mode:
 #'
@@ -160,7 +176,8 @@
 #' @export
 #' @return The filtered data in the same representation as the input. For GDS
 #' input, the function updates the \code{FILTERS} field in the marker metadata,
-#' synchronizes the active variants, and returns the GDS connection. The GDS
+#' removes the newly blacklisted markers from the active selection, and returns
+#' the GDS connection. The GDS
 #' file on disk is therefore modified. For tidy input, it returns a filtered
 #' tibble. Diagnostic tables, figures, blacklists, whitelists, and filtering
 #' parameters are written to the function output folder when applicable.
@@ -198,7 +215,8 @@
 #'   data = maf_genome,
 #'   interactive.filter = FALSE,
 #'   ma.stats = "maf",
-#'   filter.ma = 0.01
+#'   filter.ma = 0.01,
+#'   calibrate.alleles = "count"
 #' )
 #'
 #' # MAD requires allele-depth information. This example retains markers whose
@@ -224,10 +242,10 @@
 #' polymorphisms bias genome scans for signatures of selection.
 #' \emph{BMC Evolutionary Biology}, 12, 94.
 #' \doi{10.1186/1471-2148-12-94}
+#'
+#' @seealso \code{\link{filter_genotyping}}, \code{\link{summarise_genomic_data}},
+#' \code{\link{filter_hwe}}, \code{\link{filter_mac_vcf}}
 
-
-#' @note Thanks to Charles Perrier and Jeremy Gaudin for very useful comments
-#' on previous version of this function.
 
 #' @author Thierry Gosselin \email{thierrygosselin@@icloud.com}
 
@@ -342,25 +360,72 @@ filter_ma <- function(
     n.diplo.samples <- dplyr::n_distinct(data$INDIVIDUALS) * 2
   }
 
+  log.parameters <- filter_parameters
+  audit.comments <- ""
+  markers.meta <- NULL
   if (data.type %in% c("SeqVarGDSClass", "gds.file")) {
     tgbase::check_package(package = "SeqArray", cran = FALSE, bioc = TRUE)
 
     if (data.type == "gds.file") {
       data <- genometranslator::read_genome(data, verbose = FALSE)
       data.type <- "SeqVarGDSClass"
+      completed <- FALSE
+      on.exit(if (!completed) SeqArray::seqClose(data), add = TRUE)
     }
-    n.diplo.samples <- nrow(
-      genometranslator::extract_individuals_metadata(
-        gds = data,
-        ind.field.select = "INDIVIDUALS",
-        whitelist = TRUE
+
+    # Read the full metadata even when a plain SeqArray GDS has no package metadata.
+    active.samples <- SeqArray::seqGetData(data, "sample.id")
+    active.variants <- SeqArray::seqGetData(data, "variant.id")
+    SeqArray::seqFilterPush(data)
+    metadata <- tryCatch({
+      SeqArray::seqResetFilter(data, sample = TRUE, variant = TRUE, verbose = FALSE)
+      list(
+        markers = genometranslator::extract_markers_metadata(data),
+        individuals = genometranslator::extract_individuals_metadata(data)
       )
-    ) * 2
+    }, finally = SeqArray::seqFilterPop(data))
+    markers.meta <- metadata$markers
+    variant.rows <- match(active.variants, markers.meta$VARIANT_ID)
+    sample.rows <- match(active.samples, metadata$individuals$INDIVIDUALS)
+    if (anyNA(variant.rows) || anyDuplicated(markers.meta$VARIANT_ID) ||
+        anyNA(sample.rows) || anyDuplicated(metadata$individuals$INDIVIDUALS)) {
+      rlang::abort("The active GDS samples and variants must match unique metadata IDs.")
+    }
+    variant.rows <- variant.rows[markers.meta$FILTERS[variant.rows] %in% "whitelist"]
+    sample.rows <- sample.rows[metadata$individuals$FILTERS[sample.rows] %in% "whitelist"]
+    if (!length(variant.rows) || !length(sample.rows)) {
+      rlang::abort("The active GDS selection contains no whitelisted samples or variants.")
+    }
+
+    active.variants <- markers.meta$VARIANT_ID[variant.rows]
+    active.samples <- metadata$individuals$INDIVIDUALS[sample.rows]
+    n.diplo.samples <- 2 * length(active.samples)
+    original.selection <- SeqArray::seqGetFilter(data)
+    keep.selection <- FALSE
+    on.exit({
+      if (!keep.selection) SeqArray::seqSetFilter(data,
+        sample.sel = original.selection$sample.sel,
+        variant.sel = original.selection$variant.sel, verbose = FALSE)
+    }, add = TRUE, after = FALSE)
+    SeqArray::seqSetFilter(
+      data, sample.id = active.samples, variant.id = active.variants,
+      action = "intersect", verbose = FALSE
+    )
+    audit.before <- list(
+      markers = markers.meta[variant.rows, , drop = FALSE],
+      marker.key = as.character(active.variants),
+      active.markers = as.character(active.variants),
+      individuals = metadata$individuals[sample.rows, , drop = FALSE],
+      active.individuals = as.character(active.samples)
+    )
+    # The shared parameter writer reports saved whitelists. Write the sample
+    # and marker audit below from the selection actually used for this filter.
+    log.parameters <- genometranslator::genome_parameters
   }
-  cli::cli_progress_done()
+  if (verbose) cli::cli_progress_done()
 
   # Filter parameter file: initiate ------------------------------------------
-  filters.parameters <- filter_parameters(
+  filters.parameters <- log.parameters(
     generate = TRUE,
     initiate = TRUE,
     update = FALSE,
@@ -388,21 +453,19 @@ filter_ma <- function(
   # MAF calculation ----------------------------------------------------------
   mac.data <- minor_allele_stats(
     data = data,
-    markers.meta = NULL, # will import inside function
+    markers.meta = markers.meta,
     calibrate.alleles = calibrate.alleles,
     keep.biallelic = keep.biallelic,
     path.folder = path.folder,
     parallel.core = parallel.core,
     verbose = verbose
   )
-  n.markers.start <- mac.data$n.markers
   bl.multi.al <- mac.data$bl.multi.al
   bl.mono <- mac.data$bl.mono
   mac.data <- mac.data$mac.data
 
   readr::write_tsv(x = mac.data, file = file.path(path.folder, "ma.global.tsv"))
   if (verbose) message("File written: ma.global.tsv")
-  n.markers <- nrow(mac.data)
 
   # Select one unambiguous MAF definition for helper output and filtering.
   # Both estimates may be retained in mac.data for diagnostic comparison.
@@ -416,220 +479,16 @@ filter_ma <- function(
     maf.calibration <- "depth"
   }
 
-  # Stats
-  want <- c("MAC_GLOBAL", "MAC_GLOBAL_CORR", "MAD_GLOBAL", "MAD_GLOBAL_CORR", "MAF_GLOBAL", "MAF_GLOBAL_COUNT_CORR", "MAF_GLOBAL_DEPTH_CORR")
-  have <- names(mac.data)
-  have <- purrr::keep(.x = have, .p = have %in% want)
-  mac.stats <- purrr::map2_dfr(
-    .x = mac.data[have],
-    .y = have,
-    .f = tgbase::tibble_stats
-  ) %>%
-    dplyr::mutate(GROUP = factor(x = GROUP, levels = have)) %>%
-    dplyr::arrange(GROUP)
-
-  readr::write_tsv(x = mac.stats, file = file.path(path.folder, "ma.summary.stats.tsv"))
-  if (verbose) message("File written: ma.summary.stats.tsv")
-
-
-
-  # Figures --------------------------------------------------------------------
-  if (verbose) cli::cli_progress_step("Generating MAC helper tables and plots", spinner = TRUE)
-  q25 <- mac.stats$Q25[mac.stats$GROUP == "MAC_GLOBAL_CORR"]
-
-  # boxplot
-  bp.title <- stringi::stri_join("Minor Allele Stats (Global)\nQ25 = ", q25)
-  mac.fig <- tgbase::boxplot_stats(
-    data = mac.stats,
-    title = bp.title,
-    x.axis.title = NULL,
-    y.axis.title = "Minor Allele Stats (Global)",
-    flip = TRUE,
-    scale.log = TRUE,
-    scientific.format = FALSE,
-    bp.filename = stringi::stri_join("ma.boxplot_", file.date, ".pdf"),
-    path.folder = path.folder,
-    facet.columns = TRUE
-  )
-  suppressWarnings(print(mac.fig))
-
-  cli::cli_progress_update()
-  # Histo
-  histo.mac.global <- plot_histogram(
-    data = mac.data, variable = "MAC_GLOBAL_CORR",
-    x.axis.title =  "Minor Allele Count corrected\n(MAC global)",
-    y.axis.title = "Number of SNPs"
-  )
-  print(histo.mac.global)
-
-  # save
-  ggplot2::ggsave(
-    filename = file.path(path.folder, "distribution.mac.global.pdf"),
-    plot = histo.mac.global,
-    width = 10,
-    height = 10,
-    dpi = 300,
-    units = "cm",
-    limitsize = FALSE,
-    useDingbats = FALSE
-  )
-  cli::cli_progress_update()
-
-
-  if (rlang::has_name(mac.data, "MAF_GLOBAL_DEPTH_CORR")) {
-    histo.maf.global <- plot_histogram(
-      data = mac.data, variable = "MAF_GLOBAL_DEPTH_CORR",
-      x.axis.title = "Minor Allele Frequency depth corrected\n(MAF global)",
-      y.axis.title = "Number of SNPs"
+  # An active subset can contain only markers already selected for exclusion.
+  if (nrow(mac.data)) {
+    .ma_diagnostics(
+      mac.data, maf.column, n.diplo.samples, path.folder, file.date,
+      interactive.filter, verbose
     )
-    print(histo.maf.global)
-    ggplot2::ggsave(
-      filename = file.path(path.folder, "distribution.maf.global.pdf"),
-      plot = histo.maf.global,
-      width = 10,
-      height = 10,
-      dpi = 300,
-      units = "cm",
-      limitsize = FALSE,
-      useDingbats = FALSE
-    )
-    cli::cli_progress_update()
-  }
-
-  mac.min <- mac.stats$MIN[mac.stats$GROUP == "MAC_GLOBAL_CORR"]
-  mac.max <- mac.stats$MAX[mac.stats$GROUP == "MAC_GLOBAL_CORR"]
-  maf.min <- format(round(mac.stats$MIN[mac.stats$GROUP == "MAF_GLOBAL_COUNT_CORR"], 5), scientific = FALSE)
-  maf.max <- format(round(mac.stats$MAX[mac.stats$GROUP == "MAF_GLOBAL_COUNT_CORR"], 5), scientific = FALSE)
-
-  # Helper table for global and local MAF -------------------------------------
-
-  how_many_markers <- function(threshold, x, stats = c("MAC_GLOBAL_CORR", "MAF_GLOBAL_COUNT_CORR", "MAF_GLOBAL_DEPTH_CORR", "MAD_GLOBAL_CORR")) {
-    stats <- match.arg(
-      arg = stats,
-      choices = c("MAC_GLOBAL_CORR", "MAF_GLOBAL_COUNT_CORR", "MAF_GLOBAL_DEPTH_CORR", "MAD_GLOBAL_CORR"),
-      several.ok = FALSE
-    )
-    if (rlang::has_name(x, stats)) nrow(dplyr::filter(.data = x, x[[stats]] >= threshold))
-  }#End how_many_markers
-
-  end.seq <- ceiling(0.2 * n.diplo.samples)
-
-
-  # MAC
-  mac.helper.table <- tibble::tibble(MAC = 1:end.seq) %>%
-    dplyr::mutate(
-      MAF = format(round(MAC / n.diplo.samples, 4), scientific = FALSE),
-      WHITELISTED_MARKERS = purrr::map_int(.x = 1:end.seq, .f = how_many_markers, x = mac.data, stats = "MAC_GLOBAL_CORR"),
-      BLACKLISTED_MARKERS = n.markers - WHITELISTED_MARKERS
-    ) %>%
-    readr::write_tsv(
-      x = .,
-      file = file.path(path.folder, "mac.helper.table.tsv")
-    )
-  cli::cli_progress_update()
-
-  # if (verbose) message("File written: mac.helper.table.tsv")
-
-  mac.markers.plot <- radr_helper_plot(
-    data = tgbase::trans_long(
-      x = mac.helper.table[1:25, -2],
-      cols = "MAC",
-      names_to = "LIST",
-      values_to = "MARKERS"
-    ),
-    stats = "MAC",
-    x.axis.title =  "Minor Allele Count threshold (MAC)",
-    x.breaks = seq(1, 25, by = 1),
-    plot.filename = file.path(path.folder, "mac.markers.plot")
-  )
-  print(mac.markers.plot)
-  cli::cli_progress_update()
-
-  # MAF
-  if (rlang::has_name(mac.data, maf.column)) {
-
-    min.maf <- min(mac.data[[maf.column]], na.rm = TRUE)
-    maf.round <- signif(min.maf, digits = 1)
-    maf.digits <- nchar(maf.round) - 2
-
-    maf.seq <- unique(signif(seq(from = maf.round, to = 0.2, by = signif(((0.2 - maf.round) / 100), digits = 1)), digits = 2))
-
-    maf.helper.table <- tibble::tibble(MAF = maf.seq) %>%
-      dplyr::mutate(
-        WHITELISTED_MARKERS = purrr::map_int(
-          .x = maf.seq,
-          .f = how_many_markers,
-          x = mac.data,
-          stats = maf.column
-        ),
-        BLACKLISTED_MARKERS = n.markers - WHITELISTED_MARKERS
-      ) %>%
-      readr::write_tsv(
-        x = .,
-        file = file.path(path.folder, "maf.helper.table.tsv"))
-
-    # if (verbose) message("File written: maf.helper.table.tsv")
-
-
-    maf.markers.plot <- radr_helper_plot(
-      data = tgbase::trans_long(
-        x = maf.helper.table[1:25,],
-        cols = "MAF",
-        names_to = "LIST",
-        values_to = "MARKERS"
-      ),
-      stats = "MAF",
-      x.axis.title =  "Minor Allele Frequency threshold (MAF)",
-      plot.filename = file.path(path.folder, "maf.markers.plot")
-    )
-    print(maf.markers.plot)
-    min.maf <- maf.round <- maf.digits <- maf.seq <- NULL
-    cli::cli_progress_update()
-  }
-
-  # MAD
-  if (rlang::has_name(mac.data, "MAD_GLOBAL_CORR")) {
-    mad.helper.table <- tibble::tibble(MAD = 1:end.seq) %>%
-      dplyr::mutate(
-        WHITELISTED_MARKERS = purrr::map_int(.x = 1:end.seq, .f = how_many_markers, x = mac.data, stats = "MAD_GLOBAL_CORR"),
-        BLACKLISTED_MARKERS = n.markers - WHITELISTED_MARKERS
-      ) %>%
-      readr::write_tsv(
-        x = .,
-        file = file.path(path.folder, "mad.helper.table.tsv"))
-
-    # if (verbose) message("File written: mad.helper.table.tsv")
-
-
-    mad.markers.plot <- radr_helper_plot(
-      data = tgbase::trans_long(
-        x = mad.helper.table[1:25,],
-        cols = "MAD",
-        names_to = "LIST",
-        values_to = "MARKERS"
-      ),
-      stats = "MAD",
-      x.axis.title =  "Minor Allele Depth threshold (MAD)",
-      x.breaks = seq(1, 25, by = 1),
-      plot.filename = file.path(path.folder, "mad.markers.plot")
-    )
-    print(mad.markers.plot)
-    cli::cli_progress_update()
-  }
-  cli::cli_progress_done()
-
-
-  if (verbose) message("MAC range (calibrated with count): [", mac.min, " - ", mac.max, "]")
-  if (verbose) message("MAF range (calibrated with count): [", maf.min, " - ", maf.max, "]")
-
-  if (rlang::has_name(mac.data, "MAF_GLOBAL_DEPTH_CORR")) {
-    maf.min <- format(round(mac.stats$MIN[mac.stats$GROUP == "MAF_GLOBAL_DEPTH_CORR"], 5), scientific = FALSE)
-    maf.max <- format(round(mac.stats$MAX[mac.stats$GROUP == "MAF_GLOBAL_DEPTH_CORR"], 5), scientific = FALSE)
-    if (verbose) message("MAF range (calibrated with depth): [", maf.min, " - ", maf.max, "]")
   }
 
   # Step 2. Thresholds selection ---------------------------------------------
-  if (interactive.filter) {
+  if (interactive.filter && nrow(mac.data)) {
     available.options <- c("mac", "maf")
     if (rlang::has_name(mac.data, "MAD_GLOBAL_CORR")) {
       available.options <- append(available.options, "mad", after = 1L)
@@ -642,7 +501,7 @@ filter_ma <- function(
   }
 
 
-  if (interactive.filter) {
+  if (interactive.filter && nrow(mac.data)) {
     if (ma.stats == "mad") {
       min.t <- 1L
       max.t <- max(mac.data$MAD_GLOBAL_CORR, na.rm = TRUE)
@@ -662,12 +521,14 @@ filter_ma <- function(
       x = rqm, minmax = c(min.t, max.t))
   }
 
-  if (ma.stats == "mad") mac.data %<>% dplyr::filter(MAD_GLOBAL_CORR < filter.ma)
-  if (ma.stats == "mac") mac.data %<>% dplyr::filter(MAC_GLOBAL_CORR < filter.ma)
-  if (ma.stats == "maf") {
-    mac.data %<>% dplyr::filter(.data[[maf.column]] < filter.ma)
-    if (verbose) {
-      cli::cli_alert_info("MAF filtering used {maf.calibration}-calibrated allele frequencies")
+  if (nrow(mac.data)) {
+    if (ma.stats == "mad") mac.data %<>% dplyr::filter(MAD_GLOBAL_CORR < filter.ma)
+    if (ma.stats == "mac") mac.data %<>% dplyr::filter(MAC_GLOBAL_CORR < filter.ma)
+    if (ma.stats == "maf") {
+      mac.data %<>% dplyr::filter(.data[[maf.column]] < filter.ma)
+      if (verbose) {
+        cli::cli_alert_info("MAF filtering used {maf.calibration}-calibrated allele frequencies")
+      }
     }
   }
 
@@ -681,47 +542,35 @@ filter_ma <- function(
   }
 
   if (data.type == "SeqVarGDSClass") {
-    markers.meta <- genometranslator::extract_markers_metadata(
-      gds = data,
-      whitelist = FALSE
+    # Apply permanent labels only to variants evaluated in this run.
+    labels <- dplyr::case_when(
+      active.variants %in% bl.multi.al$VARIANT_ID ~ "filter.multi.allelic",
+      active.variants %in% bl.mono$VARIANT_ID ~ "filter.monomorphic",
+      active.variants %in% mac.data$VARIANT_ID ~ "filter.ma",
+      .default = "whitelist"
     )
-
-    # update blacklist and whitelist of markers
-    if (!is.null(bl.multi.al)) {
-      markers.meta%<>%
-        dplyr::mutate(
-          FILTERS = dplyr::if_else(
-            VARIANT_ID %in% bl.multi.al$VARIANT_ID, "filter.multi.allelic", FILTERS
-          )
-        )
-    }
-    if (!is.null(bl.mono)) {
-      markers.meta%<>%
-        dplyr::mutate(
-          FILTERS = dplyr::if_else(
-            VARIANT_ID %in% bl.mono$VARIANT_ID, "filter.monomorphic", FILTERS
-          )
-        )
-    }
-
-
-    # final update with the minor allele filters
-    markers.meta %<>%
-      dplyr::mutate(
-        FILTERS = dplyr::if_else(
-          VARIANT_ID %in% mac.data$VARIANT_ID, "filter.ma", FILTERS
-        )
+    removed <- labels != "whitelist"
+    if (any(removed)) {
+      markers.meta$FILTERS <- as.character(markers.meta$FILTERS)
+      markers.meta$FILTERS[variant.rows[removed]] <- labels[removed]
+      genometranslator::update_genome_gds(
+        gds = data, node.name = "markers.meta", value = markers.meta, sync = FALSE
       )
+      SeqArray::seqSetFilter(
+        data, variant.id = active.variants[!removed], action = "intersect", verbose = FALSE
+      )
+    }
+    keep.selection <- TRUE
 
-    genometranslator::update_genome_gds(
-      gds = data,
-      node.name = "markers.meta",
-      value = markers.meta,
-      sync = TRUE
+    bl <- markers.meta[variant.rows[labels == "filter.ma"], , drop = FALSE]
+    wl <- markers.meta[variant.rows[!removed], , drop = FALSE]
+    audit.after <- audit.before
+    audit.after$markers <- markers.meta[variant.rows, , drop = FALSE]
+    audit.after$active.markers <- as.character(active.variants[!removed])
+    audit.comments <- paste0(
+      "Selection: ", length(active.samples), " samples; ",
+      length(active.variants), " markers before and ", nrow(wl), " after."
     )
-
-    wl <- dplyr::filter(markers.meta, FILTERS == "whitelist")
-    bl <- dplyr::filter(markers.meta, FILTERS == "filter.ma")
   }
 
   #blacklist
@@ -760,37 +609,264 @@ filter_ma <- function(
   }
 
   # Update parameters --------------------------------------------------------
-  filters.parameters <- filter_parameters(
+  parameter.name <- "filter.ma & ma.stats"
+  parameter.value <- paste0(c(filter.ma, ma.stats), collapse = ", ")
+  filters.parameters <- log.parameters(
     generate = FALSE,
     initiate = FALSE,
     update = TRUE,
     parameter.obj = filters.parameters,
     data = data,
     filter.name = "Filter MA",
-    param.name = paste0(c("filter.ma", "ma.stats"), collapse = " & "),
-    values = paste0(c(filter.ma, ma.stats), collapse = ", "),
+    param.name = parameter.name,
+    values = parameter.value,
+    comments = audit.comments,
     path.folder = path.folder,
     file.date = file.date,
     internal = internal,
-    verbose = verbose)
-
-
-  # results --------------------------------------------------------------------
-  radr_results_message(
-    rad.message = stringi::stri_join("\nFilter ma stats: ", ma.stats, " and threshold: ", filter.ma),
-    filters.parameters,
-    internal,
-    verbose
+    verbose = verbose
   )
+
+  if (!is.null(filters.parameters) && data.type == "SeqVarGDSClass") {
+    .write_filter_audit(
+      before = audit.before, after = audit.after, path.folder = path.folder,
+      filter.name = "Filter MA", param.name = parameter.name, values = parameter.value,
+      verbose = verbose
+    )
+  }
+
+  # Results --------------------------------------------------------------------
+  if (verbose && data.type == "SeqVarGDSClass" && !internal) {
+    message("Filter ma stats: ", parameter.value, ". ", audit.comments)
+  } else if (verbose && data.type == "tbl_df") {
+    radr_results_message(
+      rad.message = paste0("Filter ma stats: ", parameter.value),
+      filters.parameters, internal, verbose
+    )
+  }
   if (!is.null(bl.mono) && verbose) {
     cli::cli_alert_info("Blacklisted marker counts above include monomorphic markers")
   }
   if (!is.null(bl.multi.al) && verbose && keep.biallelic) {
     cli::cli_alert_info("Blacklisted marker counts above include multiallelic markers")
   }
+  completed <- TRUE
   return(data)
 }#End filter_ma
 
+
+# Minor-allele summaries and threshold previews -----------------------------
+.ma_diagnostics <- function(mac.data, maf.column, n.diplo.samples,
+                            path.folder, file.date, interactive.filter, verbose) {
+  n.markers <- nrow(mac.data)
+  # Stats
+  want <- c("MAC_GLOBAL", "MAC_GLOBAL_CORR", "MAD_GLOBAL", "MAD_GLOBAL_CORR", "MAF_GLOBAL", "MAF_GLOBAL_COUNT_CORR", "MAF_GLOBAL_DEPTH_CORR")
+  have <- names(mac.data)
+  have <- purrr::keep(.x = have, .p = have %in% want)
+  mac.stats <- purrr::map2_dfr(
+    .x = mac.data[have],
+    .y = have,
+    .f = tgbase::tibble_stats
+  ) %>%
+    dplyr::mutate(GROUP = factor(x = GROUP, levels = have)) %>%
+    dplyr::arrange(GROUP)
+
+  readr::write_tsv(x = mac.stats, file = file.path(path.folder, "ma.summary.stats.tsv"))
+  if (verbose) message("File written: ma.summary.stats.tsv")
+
+
+
+  # Figures --------------------------------------------------------------------
+  if (verbose) cli::cli_progress_step("Generating MAC helper tables and plots", spinner = TRUE)
+  q25 <- mac.stats$Q25[mac.stats$GROUP == "MAC_GLOBAL_CORR"]
+
+  # boxplot
+  bp.title <- stringi::stri_join("Minor Allele Stats (Global)\nQ25 = ", q25)
+  mac.fig <- tgbase::boxplot_stats(
+    data = mac.stats,
+    title = bp.title,
+    x.axis.title = NULL,
+    y.axis.title = "Minor Allele Stats (Global)",
+    flip = TRUE,
+    scale.log = TRUE,
+    scientific.format = FALSE,
+    bp.filename = stringi::stri_join("ma.boxplot_", file.date, ".pdf"),
+    path.folder = path.folder,
+    facet.columns = TRUE
+  )
+  if (interactive.filter) suppressWarnings(print(mac.fig))
+
+  if (verbose) cli::cli_progress_update()
+  # Histo
+  histo.mac.global <- plot_histogram(
+    data = mac.data, variable = "MAC_GLOBAL_CORR",
+    x.axis.title =  "Minor Allele Count corrected\n(MAC global)",
+    y.axis.title = "Number of SNPs"
+  )
+  if (interactive.filter) print(histo.mac.global)
+
+  # save
+  ggplot2::ggsave(
+    filename = file.path(path.folder, "distribution.mac.global.pdf"),
+    plot = histo.mac.global,
+    width = 10,
+    height = 10,
+    dpi = 300,
+    units = "cm",
+    limitsize = FALSE,
+    useDingbats = FALSE
+  )
+  if (verbose) cli::cli_progress_update()
+
+
+  if (rlang::has_name(mac.data, "MAF_GLOBAL_DEPTH_CORR")) {
+    histo.maf.global <- plot_histogram(
+      data = mac.data, variable = "MAF_GLOBAL_DEPTH_CORR",
+      x.axis.title = "Minor Allele Frequency depth corrected\n(MAF global)",
+      y.axis.title = "Number of SNPs"
+    )
+    if (interactive.filter) print(histo.maf.global)
+    ggplot2::ggsave(
+      filename = file.path(path.folder, "distribution.maf.global.pdf"),
+      plot = histo.maf.global,
+      width = 10,
+      height = 10,
+      dpi = 300,
+      units = "cm",
+      limitsize = FALSE,
+      useDingbats = FALSE
+    )
+    if (verbose) cli::cli_progress_update()
+  }
+
+  mac.min <- mac.stats$MIN[mac.stats$GROUP == "MAC_GLOBAL_CORR"]
+  mac.max <- mac.stats$MAX[mac.stats$GROUP == "MAC_GLOBAL_CORR"]
+  maf.min <- format(round(mac.stats$MIN[mac.stats$GROUP == "MAF_GLOBAL_COUNT_CORR"], 5), scientific = FALSE)
+  maf.max <- format(round(mac.stats$MAX[mac.stats$GROUP == "MAF_GLOBAL_COUNT_CORR"], 5), scientific = FALSE)
+
+  # Helper table for global and local MAF -------------------------------------
+
+  how_many_markers <- function(threshold, x, stats = c("MAC_GLOBAL_CORR", "MAF_GLOBAL_COUNT_CORR", "MAF_GLOBAL_DEPTH_CORR", "MAD_GLOBAL_CORR")) {
+    stats <- match.arg(
+      arg = stats,
+      choices = c("MAC_GLOBAL_CORR", "MAF_GLOBAL_COUNT_CORR", "MAF_GLOBAL_DEPTH_CORR", "MAD_GLOBAL_CORR"),
+      several.ok = FALSE
+    )
+    if (rlang::has_name(x, stats)) nrow(dplyr::filter(.data = x, x[[stats]] >= threshold))
+  }#End how_many_markers
+
+  thresholds <- seq_len(max(2L, ceiling(0.2 * n.diplo.samples)))
+
+
+  # MAC
+  mac.helper.table <- tibble::tibble(MAC = thresholds) %>%
+    dplyr::mutate(
+      MAF = format(round(MAC / n.diplo.samples, 4), scientific = FALSE),
+      WHITELISTED_MARKERS = purrr::map_int(.x = thresholds, .f = how_many_markers, x = mac.data, stats = "MAC_GLOBAL_CORR"),
+      BLACKLISTED_MARKERS = n.markers - WHITELISTED_MARKERS
+    ) %>%
+    readr::write_tsv(
+      x = .,
+      file = file.path(path.folder, "mac.helper.table.tsv")
+    )
+  if (verbose) cli::cli_progress_update()
+
+  # if (verbose) message("File written: mac.helper.table.tsv")
+
+  mac.markers.plot <- radr_helper_plot(
+    data = tgbase::trans_long(
+      x = utils::head(mac.helper.table, 25L)[, -2],
+      cols = "MAC",
+      names_to = "LIST",
+      values_to = "MARKERS"
+    ),
+    stats = "MAC",
+    x.axis.title =  "Minor Allele Count threshold (MAC)",
+    x.breaks = seq(1, 25, by = 1),
+    plot.filename = file.path(path.folder, "mac.markers.plot")
+  )
+  if (interactive.filter) print(mac.markers.plot)
+  if (verbose) cli::cli_progress_update()
+
+  # MAF
+  if (any(is.finite(mac.data[[maf.column]]))) {
+
+    max.maf <- max(0.2, max(mac.data[[maf.column]], na.rm = TRUE))
+    maf.seq <- unique(signif(seq(0, max.maf, length.out = 101L), digits = 2))
+
+    maf.helper.table <- tibble::tibble(MAF = maf.seq) %>%
+      dplyr::mutate(
+        WHITELISTED_MARKERS = purrr::map_int(
+          .x = maf.seq,
+          .f = how_many_markers,
+          x = mac.data,
+          stats = maf.column
+        ),
+        BLACKLISTED_MARKERS = n.markers - WHITELISTED_MARKERS
+      ) %>%
+      readr::write_tsv(
+        x = .,
+        file = file.path(path.folder, "maf.helper.table.tsv"))
+
+    # if (verbose) message("File written: maf.helper.table.tsv")
+
+
+    maf.markers.plot <- radr_helper_plot(
+      data = tgbase::trans_long(
+        x = utils::head(maf.helper.table, 25L),
+        cols = "MAF",
+        names_to = "LIST",
+        values_to = "MARKERS"
+      ),
+      stats = "MAF",
+      x.axis.title =  "Minor Allele Frequency threshold (MAF)",
+      plot.filename = file.path(path.folder, "maf.markers.plot")
+    )
+    if (interactive.filter) print(maf.markers.plot)
+    if (verbose) cli::cli_progress_update()
+  }
+
+  # MAD
+  if (rlang::has_name(mac.data, "MAD_GLOBAL_CORR")) {
+    mad.helper.table <- tibble::tibble(MAD = thresholds) %>%
+      dplyr::mutate(
+        WHITELISTED_MARKERS = purrr::map_int(.x = thresholds, .f = how_many_markers, x = mac.data, stats = "MAD_GLOBAL_CORR"),
+        BLACKLISTED_MARKERS = n.markers - WHITELISTED_MARKERS
+      ) %>%
+      readr::write_tsv(
+        x = .,
+        file = file.path(path.folder, "mad.helper.table.tsv"))
+
+    # if (verbose) message("File written: mad.helper.table.tsv")
+
+
+    mad.markers.plot <- radr_helper_plot(
+      data = tgbase::trans_long(
+        x = utils::head(mad.helper.table, 25L),
+        cols = "MAD",
+        names_to = "LIST",
+        values_to = "MARKERS"
+      ),
+      stats = "MAD",
+      x.axis.title =  "Minor Allele Depth threshold (MAD)",
+      x.breaks = seq(1, 25, by = 1),
+      plot.filename = file.path(path.folder, "mad.markers.plot")
+    )
+    if (interactive.filter) print(mad.markers.plot)
+    if (verbose) cli::cli_progress_update()
+  }
+  if (verbose) cli::cli_progress_done()
+
+
+  if (verbose) message("MAC range (calibrated with count): [", mac.min, " - ", mac.max, "]")
+  if (verbose) message("MAF range (calibrated with count): [", maf.min, " - ", maf.max, "]")
+
+  if (rlang::has_name(mac.data, "MAF_GLOBAL_DEPTH_CORR")) {
+    maf.min <- format(round(mac.stats$MIN[mac.stats$GROUP == "MAF_GLOBAL_DEPTH_CORR"], 5), scientific = FALSE)
+    maf.max <- format(round(mac.stats$MAX[mac.stats$GROUP == "MAF_GLOBAL_DEPTH_CORR"], 5), scientific = FALSE)
+    if (verbose) message("MAF range (calibrated with depth): [", maf.min, " - ", maf.max, "]")
+  }
+}
 
 #' @title compute_maf
 #' @description Compute MAF
@@ -993,29 +1069,26 @@ minor_allele_stats <- function(
   # GDS
   if (data.type == "SeqVarGDSClass") {
 
-    # extracting markers metadata ----------------------------------------------
     if (is.null(markers.meta)) {
-      mac.data <- genometranslator::extract_markers_metadata(
-        gds = data,
-        markers.meta.select = c("VARIANT_ID", "MARKERS"),
-        whitelist = TRUE)
-    } else {
-      mac.data <- markers.meta
-      markers.meta <- NULL
-      if (rlang::has_name(mac.data, "FILTERS")) {
-        mac.data %<>% dplyr::filter(FILTERS == "whitelist")
-      }
-      mac.data %<>% dplyr::select(VARIANT_ID, MARKERS)
+      markers.meta <- genometranslator::extract_markers_metadata(
+        gds = data, markers.meta.select = c("VARIANT_ID", "MARKERS"),
+        whitelist = TRUE
+      )
     }
-
-    if (verbose) cli::cli_progress_update()
-
-    # blacklist markers
+    if (rlang::has_name(markers.meta, "FILTERS")) {
+      markers.meta <- dplyr::filter(markers.meta, FILTERS == "whitelist")
+    }
+    variant.id <- SeqArray::seqGetData(data, "variant.id")
+    row.id <- match(variant.id, markers.meta$VARIANT_ID)
+    if (anyNA(row.id) || anyDuplicated(markers.meta$VARIANT_ID)) {
+      rlang::abort("The active GDS variants must match unique marker metadata IDs.")
+    }
+    mac.data <- markers.meta[row.id, intersect(c("VARIANT_ID", "MARKERS"),
+                                              names(markers.meta)), drop = FALSE]
     if (!is.null(blacklist.markers)) {
-      mac.data %<>% dplyr::filter(!MARKERS %in% blacklist.markers$MARKERS)
-      genometranslator::sync_gds(
-        gds = data,
-        variant.id = mac.data$VARIANT_ID
+      mac.data <- dplyr::filter(mac.data, !MARKERS %in% blacklist.markers$MARKERS)
+      SeqArray::seqSetFilter(
+        data, variant.id = mac.data$VARIANT_ID, action = "intersect", verbose = FALSE
       )
     }
     # keep the numbers of markers
@@ -1065,9 +1138,10 @@ minor_allele_stats <- function(
 
     if (verbose) cli::cli_progress_update()
 
-    # make sure ac and ad are the same length
-    if (calibrate.alleles == "depth") {
-      if (length(ac) != nrow(ad)) rlang::abort("Problem with the data, allele count (ac) length != length of allele depth (ad): send dataset to author")
+    # Both SeqArray results follow the selected variant order.
+    if (length(ac) != nrow(mac.data) ||
+        (!is.null(ad) && nrow(ad) != nrow(mac.data))) {
+      rlang::abort("Allele counts or depths did not match the active GDS variants.")
     }
 
     # number of alleles per variant

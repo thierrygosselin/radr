@@ -1,261 +1,162 @@
 #' Detect candidate inversion-associated genomic intervals
 #'
-#' Scan a diploid, biallelic GDS for genomic windows whose local population
-#' structure differs from the genomic background. The implementation follows
-#' the local-PCA principle: each window is represented by a low-rank covariance
-#' matrix among individuals, distances are calculated between those matrices,
-#' and classical multidimensional scaling (MDS) is used to identify unusual
-#' windows. Contiguous candidate windows are represented as genomic intervals
-#' and then summarised using regional PCA,
-#' heterozygosity, and linkage disequilibrium (LD).
+#' Scan diploid, biallelic single-nucleotide polymorphisms (SNPs) in a genomic
+#' data structure (GDS) for regions with unusual local population structure.
+#' Contiguous outlier windows form candidate intervals. Regional principal
+#' component analysis (PCA), heterozygosity, and linkage disequilibrium (LD)
+#' help evaluate each interval. Report marker-supported candidates as putative
+#' until independent evidence establishes chromosome orientation or breakpoints.
 #'
-#' Run this screen before LD pruning. LD pruning can remove the extended
-#' correlation pattern that makes an inversion-associated haploblock
-#' detectable. After candidates have been reviewed, repeat downstream analyses
-#' with the complete genome, with candidate intervals excluded, and within each
-#' candidate interval or inferred arrangement.
+#' @section Start with a genome-wide scan:
 #'
-#' This is a screening method. A candidate region is not proof of a physical
-#' inversion, and the returned coordinates describe an inversion-associated
-#' haploblock rather than validated breakpoints. Long-read, read-pair, split-read,
-#' cytogenetic, or genetic-map evidence is needed for breakpoint confirmation.
+#' 1. Apply sample and marker quality control, then scan before LD pruning.
+#'    Extended LD is part of the signal.
+#' 2. Review `candidates` and the regional plots. Check cluster sizes,
+#'    heterozygosity, LD, call rate, read depth, and metadata associations.
+#' 3. Rerun promising chromosomes with overlapping windows, several window
+#'    widths, and defensible sample and marker filters. Record how the interval,
+#'    group assignments, and diagnostics change.
+#' 4. Compare analyses with the full panel, with the candidate interval
+#'    excluded, and within the interval or putative arrangements. Use
+#'    [filter_genomic_range()] on a writable copy to exclude the interval.
+#' 5. Seek structural evidence, such as breakpoint-spanning reads, a validated
+#'    assembly comparison, linkage mapping, or cytogenetics.
 #'
-#' @section Chromosome-specific windows:
-#' Windows are constructed independently within each chromosome, linkage group,
-#' or scaffold. A window can therefore never contain markers from two linkage
-#' groups. Local PCA is not performed once on an entire linkage group: it is
-#' performed separately for every SNP window within that linkage group. The
-#' resulting window-level covariance summaries are compared across all valid
-#' windows in the requested scan. Use `chromosome` to restrict that comparison
-#' to one or more linkage groups. Standard genomic-position figures are faceted
-#' by chromosome or linkage group in the results folder.
+#' @section Choose windows and check their boundaries:
 #'
-#' @section Chromosome length and candidate extent:
-#' Candidate tables report physical span, chromosome length, chromosome
-#' fraction and percentage, and the left and right flanking lengths. Declared
-#' chromosome lengths are preferred. The function first uses explicit
-#' `chromosome.lengths`, then `reference.genome`, then the VCF contig dictionary
-#' retained in the GDS. Chromosome names such as `14` and `chr14` are matched.
-#' If no declared length is available, the largest observed marker position is
-#' used as a clearly labelled underestimate of chromosome length; the resulting
-#' candidate percentage may therefore be overestimated.
+#' Each window belongs to one chromosome, linkage group, or scaffold. The scan
+#' compares low-rank covariance summaries from local PCA across all valid
+#' windows in the current scan using classical multidimensional scaling (MDS).
+#' Restricting `chromosome` changes the set of windows used for comparison.
 #'
-#' @section Recommended staged workflow:
-#' Begin with the default genome-wide scan on a carefully filtered dataset,
-#' before LD pruning. Use the default result to locate unusual chromosomes and
-#' inspect chromosome-wide PCA, regional PCA, missingness, depth,
-#' heterozygosity, LD, cluster support, and sample metadata.
+#' - **Fixed SNP count** is the default. Set `step.snps` below `window.snps`
+#'   for overlapping windows.
+#' - **Fixed physical width** is selected by `window.bp`. Set `step.bp` below
+#'   `window.bp` for overlapping windows.
+#' - **LD-scaled windows** are experimental and controlled by `ld.window.*`.
+#' - **Quick comparison across SNP counts** uses `sensitivity.window.snps` to
+#'   summarise first principal component (PC1) variance and mean LD in
+#'   additional non-overlapping windows. For new outlier calls and boundaries,
+#'   rerun the primary scan at each width and step.
 #'
-#' When a candidate is found, rerun its chromosome separately. Compare several
-#' primary `window.snps` and `step.snps` combinations, and optionally physical
-#' or LD-scaled windows. Record the candidate start, end, span, chromosome
-#' percentage, and interval overlap for every run. `sensitivity.window.snps`
-#' provides complementary PC1-variance and LD summaries at additional scales,
-#' but it does not formally recall candidate boundaries. Boundary stability
-#' therefore requires separate focused calls with different primary window
-#' settings. Repeat promising candidates under stricter call-rate, sample,
-#' relatedness, and batch filters before seeking linkage, recombination,
-#' long-read, read-pair, assembly, or breakpoint confirmation.
+#' `boundary_contrast` is the median candidate-window score minus the highest
+#' score among its available neighbouring windows on the same chromosome.
+#' `flanking_mean_ld_r2` averages mean LD in those neighbours. Neighbours can
+#' overlap the candidate in an overlapping scan. For a separate background
+#' comparison, choose non-overlapping flanks or other windows of comparable
+#' SNP count, density, missingness, and allele frequency.
 #'
-#' @section Missing genotypes and RADseq data:
-#' SNPs below `min.call.rate` are excluded separately within each window. For the
-#' remaining SNPs, each missing genotype is replaced temporarily by that SNP's
-#' mean dosage before covariance PCA is calculated. Mean imputation is
-#' equivalent to giving a missing sample the observed allele-frequency
-#' expectation at that SNP: after centring, it contributes zero rather than an
-#' invented homozygous or heterozygous deviation. The GDS is not modified, and
-#' observed calls are retained for heterozygosity calculations.
+#' @section Interpret the regional clusters:
 #'
-#' This simple imputation keeps all samples in a common PCA space, but it does not
-#' correct non-random missingness. In RADseq and other reduced-representation
-#' data, allele dropout at restriction-site polymorphisms, uneven depth, library
-#' quality, lanes, plates, populations, marker panels, or alignment quality may
-#' correlate with biological groups. Mean imputation can then shrink affected
-#' samples toward the window centre, alter covariance, weaken a real signal, or
-#' create a batch-associated local signal. Before interpreting candidates, plot
-#' call rate and depth against chromosome position, compare PCA clusters with
-#' batch and plate metadata, repeat the scan at stricter `min.call.rate` values,
-#' and confirm that candidate windows remain after removing problematic samples
-#' or markers. Imputation makes the matrix computable; it does not make missing
-#' data unbiased.
+#' - **Number of groups.** The requested `cluster.k` controls k-means
+#'   clustering on regional PC1. An approximate Bayesian information criterion
+#'   (BIC) compares models from one cluster up to `cluster.model.max.k` where
+#'   the data permit. A preferred model above three flags a potentially complex
+#'   haploblock for review.
+#' - **Three-group support.** `three_cluster_evidence` requires three inferred
+#'   groups, at least three individuals in each, a smallest group comprising at
+#'   least 5% of the samples, and a minimum gap between adjacent centres of one
+#'   pooled within-group standard deviation. Candidates meeting these criteria
+#'   receive the putative labels `AA`, `AB`, and `BB` by default and dosages
+#'   0, 1, and 2. Other candidates retain numeric cluster IDs with neutral
+#'   group labels. The ordered labels follow PC1 and can be reversed across
+#'   runs. Establish arrangement identity with structural or haplotype data.
+#' - **Heterozygosity.** `middle_heterozygosity_excess` is the mean regional
+#'   heterozygosity of the middle group minus the mean of the two outer group
+#'   means. A heterokaryotype is expected to show an excess mainly at SNPs
+#'   differentiated between arrangements. Young, weakly differentiated, or
+#'   sparsely tagged arrangements can show little excess.
+#' - **Assignment stability.** With `stability.replicates > 0`, the function
+#'   samples regional SNPs with replacement for the same individuals, refits
+#'   PCA and clustering, and reverses the PC1 order when that improves agreement
+#'   with the original calls. `arrangement.genotypes$assignment_stability` gives
+#'   the fraction of usable replicates agreeing for each individual.
+#'   `candidates$assignment_stability` is the mean of those fractions. The
+#'   separate `arrangement_confidence` is a relative distance-to-centre score.
+#' - **Chromosome-wide context.** With `chromosome.pca = TRUE`, each chromosome
+#'   gets an independent PCA using evenly distributed SNPs. Candidate group
+#'   labels colour the resulting plots after fitting. Similar separation on
+#'   many chromosomes warrants checking genome-wide structure, relatedness,
+#'   and technical effects. A short haploblock can be diluted in a
+#'   chromosome-wide PCA.
 #'
-#' LD uses observed genotypes with pairwise-complete correlations; missing LD
-#' genotypes are not mean-imputed.
+#' Regional PC1 loadings rank SNPs by their absolute contribution to that axis.
+#' Pairwise allele-frequency contrasts and Hudson's fixation index (FST)
+#' describe separation among groups inferred using the same SNPs. For separate
+#' population comparisons, use independently defined strata and compare
+#' windowed FST, nucleotide diversity from [pi()], and absolute divergence
+#' from `assigner::dxy()` where suitable data are available. See the inversion
+#' vignette for callable-site requirements.
 #'
-#' @section Candidate evidence summary:
-#' Regional k-means clustering is treated as a hypothesis, not as evidence by
-#' itself. `three_cluster_evidence` requires three groups with at least three
-#' samples each, a smallest-cluster frequency of at least 0.05, and a minimum
-#' adjacent-centre separation of one pooled within-cluster standard deviation.
-#' The candidate table also reports cluster compactness, PC1 variance,
-#' heterozygosity excess in the middle cluster, LD within inferred arrangement
-#' groups, LD in flanking windows, boundary contrasts, and the largest internal
-#' score transition.
+#' @section Check geography, filters, and technical effects:
 #'
-#' `evidence_score` is a transparent screening heuristic from zero to five. One
-#' point is assigned for quantitative three-cluster support, positive middle-
-#' cluster heterozygosity excess, a positive candidate-to-flank score contrast,
-#' regional LD above flanking LD, and continuity across at least two windows.
-#' Scores of 0--2 are labelled `weak`, 3--4 `moderate`, and 5 `strong`. These
-#' labels prioritise review; they do not convert a candidate into a structurally
-#' confirmed inversion. Known-region overlaps are reported separately and do
-#' not increase or decrease the evidence score.
+#' - **Geography.** Include sampling stratum or ocean basin in `strata` to see
+#'   their associations with regional PC1 and inferred groups. The metadata
+#'   audit describes associations, and the PCA is fit to genotypes. For
+#'   geographic sensitivity, rerun with balanced sampling, within sufficiently
+#'   represented groups, or with one stratum or basin omitted. Rare or locally
+#'   absent arrangements can lead to fewer groups within a stratum.
+#' - **Marker filters.** Compare defensible minimum minor allele count (MAC),
+#'   call-rate, and depth filters in separate runs. In reduced-representation
+#'   data, test whether the signal persists with one SNP per read or locus,
+#'   for example by retaining the SNP with the highest MAC in each locus.
+#' - **Sample filters.** Check duplicates, technical replicates, relatives,
+#'   mixed genomes, and individuals with unusual missingness, depth, or
+#'   heterozygosity. Compare scans on the corresponding sample subsets.
+#' - **Technical covariates.** Add project, batch, plate, or library columns
+#'   to `strata`. Inspect the metadata-by-group counts and PCA plots coloured
+#'   by metadata. Candidate-level call rates use observed genotypes. Mean
+#'   depth and heterozygote allele balance use stored read depth (`DP`) and
+#'   allele depths (`AD`) or genometranslator `READ_DEPTH`, `ALLELE_REF_DEPTH`,
+#'   and `ALLELE_ALT_DEPTH` nodes when available.
 #'
-#' @section Differentiation and centromere alternatives:
-#' A high differentiation peak is not specific to an inversion. Akopyan et al.
-#' (2025) showed that broad inversion haploblocks can combine elevated FST,
-#' regional PCA separation, suppressed recombination, and sometimes elevated
-#' Dxy, whereas putative centromeres can produce narrower FST peaks with reduced
-#' diversity and low Dxy. Accordingly, FST is treated here as regional contrast,
-#' not as structural confirmation. Candidate interpretation should combine the
-#' PCA, LD, boundary, diversity, Dxy, recombination, centromere, repeat, and
-#' assembly-context evidence where those annotations are available. The
-#' Akopyan et al. analysis is a downstream methodological reference; it is not
-#' duplicated as a second inversion-discovery workflow in this function.
+#' SNPs below `min.call.rate` are dropped within each window. Retained missing
+#' genotypes are temporarily replaced with the SNP mean for PCA, so their
+#' centred dosage is zero. Heterozygosity and pairwise-complete LD use observed
+#' genotypes. Structured missingness or allele dropout can still alter the PCA.
 #'
-#' Every candidate is described conservatively. A local-PCA signal can reflect
-#' a putative inversion-associated haploblock, but it can also arise near a
-#' centromere, in a region of low recombination, from assembly or mapping
-#' problems, introgression, population-specific missingness, or another form of
-#' structural variation. The `candidate_class` and `alternative_explanations`
-#' columns make these alternatives explicit. The function never reports a
-#' structurally confirmed inversion.
+#' @section Read the evidence score and structural status:
 #'
-#' @section Sample metadata and technical confounders:
-#' `strata` may contain `STRATA` and any additional sample-level variables such
-#' as sequencing batch, library, lane, plate, extraction method, genotype caller,
-#' or sampling year. Its rows first act as a whitelist. For every candidate, the
-#' function then measures the association of each metadata variable with
-#' regional PC1 and with arrangement assignments. A strong association does not
-#' automatically reject a candidate,
-#' but it identifies a biological or technical alternative that must be checked.
-#' Strong associations are reported prominently in the console. Candidate
-#' outputs include a metadata-by-arrangement count table and regional PCA plots
-#' coloured by each usable metadata variable. These are diagnostics only:
-#' metadata are not used to residualize or otherwise adjust the local PCA.
+#' A candidate earns one point for each observation.
 #'
-#' Candidate outputs also compare call rate, mean read depth, and heterozygote
-#' allele balance among putative arrangements when those quantities are stored
-#' in the GDS. Standard `DP` and biallelic `AD` nodes are recognized, as are the
-#' genometranslator genotype-metadata nodes `READ_DEPTH`, `ALLELE_REF_DEPTH`, and
-#' `ALLELE_ALT_DEPTH`. Consequently, these diagnostics can be available for a
-#' VCF, DArT two-row count file, or another source that retained read counts.
-#' Depth or allele-balance shifts can indicate
-#' mapping artifacts, paralogy, copy-number variation, or other structural
-#' variation. They should not be interpreted automatically as inversion support.
+#' - Quantitative three-group support.
+#' - Positive middle-group heterozygosity excess.
+#' - Positive candidate-to-flank score contrast.
+#' - Mean regional LD higher than the mean in available flanking windows.
+#' - Continuity across at least two candidate windows.
 #'
-#' @section Cluster number and assignment stability:
-#' The requested `cluster.k` controls the arrangement calls, but the function
-#' also compares one-, two-, and three-cluster descriptions of regional PC1
-#' using an approximate Gaussian BIC. This prevents three clusters from being
-#' accepted merely because three centres were requested.
+#' `evidence_strength` is `weak` for 0–2 points, `moderate` for 3–4,
+#' and `strong` for 5. This grade prioritises follow-up. The separate
+#' `structural_status` records `"unvalidated SNP-supported haploblock"`
+#' for every candidate. Even three well-separated clusters can reflect
+#' geographic structure, an unusually linked set of SNPs, technical effects,
+#' a centromere, or another low-recombination region. `known.regions` overlaps
+#' inform `candidate_class` and are recorded separately from the score.
 #'
-#' With `stability.replicates > 0`, regional SNPs are resampled and arrangement
-#' calls are repeated. The individual and overall agreement values quantify how
-#' dependent the calls are on the exact SNP set. PC direction is arbitrary, so
-#' reversed cluster labels are aligned before agreement is measured.
+#' @section Candidate coordinates and output files:
 #'
-#' @section Chromosome-wide PCA context:
-#' When `chromosome.pca = TRUE`, the function calculates an independent PCA for
-#' every chromosome or linkage group, using at most
-#' `chromosome.pca.max.snps` evenly distributed SNPs. The arrangement labels
-#' inferred from each candidate interval are then used only to colour these
-#' chromosome-wide PCA panels. They do not influence the PCA or force three
-#' groups on any chromosome.
-#'
-#' Separation concentrated on the candidate linkage group supports a localized
-#' haploblock interpretation. Similar separation across many linkage groups
-#' instead suggests genome-wide population structure, relatedness, admixture,
-#' or technical confounding. Absence of separation in a whole-linkage-group PCA
-#' does not reject a shorter candidate: unrelated SNPs elsewhere on the linkage
-#' group can dilute a strong regional signal. Use this overview with the local
-#' window scan and the candidate-specific technical diagnostics.
-#'
-#' @section Arrangement differentiation and marker loadings:
-#' Regional PC1 loadings are returned for every SNP and ranked by absolute
-#' magnitude. Pairwise allele-frequency differences and Hudson's FST are also
-#' reported between inferred arrangement classes. These summaries describe the
-#' regional genetic contrast and help select diagnostic markers. They do not
-#' make the arrangement classes populations.
-#'
-#' Dxy is deliberately not calculated between `AA`, `AB`, and `BB`. In
-#' particular, `AB` is an inferred heterokaryotype rather than an independently
-#' sampled lineage. Population-level Dxy may be appropriate later when genuine
-#' populations or evolutionary lineages are compared.
-#'
-#' @section Arrangement genotypes and sensitivity datasets:
-#' For a three-cluster regional PCA, clusters are ordered along PC1 and labelled
-#' `AA`, `AB`, and `BB` by default when quantitative three-cluster support is
-#' present. `AA` and `BB` identify the two outer PC1 clusters; neither label
-#' establishes the reference, ancestral, derived, or physically inverted
-#' arrangement. `AB` is the intermediate cluster and is interpreted as a
-#' putative heterokaryotype. Candidates without quantitative three-cluster
-#' support retain their numeric cluster IDs but use neutral `Group 1`,
-#' `Group 2`, and `Group 3` labels and do not receive arrangement dosages.
-#'
-#' These are putative arrangement genotypes, not sequence-level breakpoint
-#' genotypes. For supported candidates, the individual table includes the
-#' arrangement call, its numeric dosage (0, 1, or 2), the original numeric
-#' cluster ID, and a relative assignment-confidence score.
-#'
-#' For every candidate, the function writes whitelists for each arrangement and
-#' a homokaryotype-only whitelist containing `AA` and `BB`. It also returns a
-#' combined whitelist for individuals classified as an outer arrangement in
-#' every candidate region. These datasets support analyses that exclude
-#' putative heterokaryotypes. This is useful before haplotype scans: `selscan`,
-#' for example, does not accept missing genotype or haplotype data.
-#'
-#' @section Intervals, reference coordinates, and structural status:
-#' Windows are computational units used to scan local population structure.
-#' A structural variant is not a point or a window, so the user-facing candidate
-#' output represents every joined signal as an interval with a chromosome,
-#' start, and end. The TSV uses the one-based GDS marker coordinates. A BED file
-#' is also written using zero-based, half-open coordinates. These marker-defined
-#' intervals remain approximate and must not be reported as breakpoints.
-#'
-#' `reference.id` records the assembly name, version, or accession without
-#' changing the data. `reference_assembly_context.tsv` records that identifier,
-#' the reference path when available, chromosome-length provenance, and the
-#' coordinate conventions. This matters because an SV type, placement, and even
-#' detectability can change with the reference assembly.
-#'
-#' `evidence_strength` remains a screening grade. The separate
-#' `structural_status` field is `"unvalidated SNP-supported haploblock"` because
-#' the function has no breakpoint or orientation evidence. A best-supported
-#' regional-PC1 model with more than three clusters triggers
-#' `complex_haploblock_warning`; it does not create additional AA/AB/BB labels.
-#'
-#' @section When this function is not enough:
-#' `detect_inversions()` prioritises SNP-supported haploblocks; it is not a
-#' general structural-variant caller. For de novo SV discovery, population
-#' resequencing ideally uses at least approximately 15--20x whole-genome
-#' coverage with short reads, long reads, or both. PacBio HiFi or Oxford
-#' Nanopore long reads are preferable for difficult insertions, repeats, and
-#' breakpoint resolution.
-#'
-#' A catalogue-then-genotype design can discover SVs with long reads or genome
-#' assemblies and then genotype many individuals with medium-coverage or even
-#' low-coverage short-read WGS. Linked-read or haplotagging approaches are a
-#' cost-effective option for population-scale haplotypes and large inversions.
-#' Definitive confirmation may require breakpoint-spanning reads, comparative
-#' assemblies, junction PCR, linkage mapping, optical mapping, or cytogenetics.
-#'
-#' @section Output and plotting:
-#' Following other `radr` detection functions, each call creates a dated
-#' `detect_inversions` results folder in the working directory (or below the
-#' parent supplied with `path.folder`). It records the function arguments,
-#' window and candidate-interval tables, individual PCA scores, cluster summaries, LD
-#' summaries, and standard diagnostic plots. PNG and PDF are written by default.
+#' - The tab-separated (TSV) interval table uses one-based inclusive GDS
+#'   coordinates. The BED interval file uses zero-based, half-open coordinates.
+#'   Both describe marker-supported intervals.
+#' - Chromosome lengths come from `chromosome.lengths`, `reference.genome`, or
+#'   the retained Variant Call Format (VCF) contig dictionary, in that order.
+#'   Length lookup can match names such as `14` and `chr14`.
+#'   If a length is unavailable, the last observed marker position is used and
+#'   flagged as an underestimate. The candidate's chromosome percentage can
+#'   then be overestimated.
+#' - Each call records arguments and writes tables to its results folder.
+#'   With `save.plots = TRUE` it also writes diagnostic plots in
+#'   `plot.formats` (PNG and PDF by default). The result returns these
+#'   paths in `output.files`.
 #'
 #' @param data A GDS filepath or an open `SeqVarGDSClass` object.
 #' @param strata Optional sample metadata supplied as a data frame or a tabular
-#'   file. It must contain `INDIVIDUALS`; all other columns are retained. Rows
-#'   act as a sample whitelist, and metadata such as `STRATA`, sequencing batch,
-#'   library, lane, plate, or caller can be compared with regional PCA and
-#'   putative arrangement assignments. The strata file remains sample metadata;
-#'   it is not copied into or used to modify the GDS.
-#' @param chromosome Optional chromosome or scaffold names to scan. By default,
-#'   all chromosomes represented by at least one complete window are scanned.
+#'   file. Supply one row per sample with a unique `INDIVIDUALS` identifier.
+#'   Matched IDs subset the active GDS sample selection. Extra columns are
+#'   used for the candidate metadata audit. Supply continuous covariates as
+#'   numeric columns in a data frame. Tabular files are read as character.
+#' @param chromosome Optional chromosome, linkage group, or scaffold names
+#'   matching the active GDS labels exactly. `NULL` scans all eligible groups.
 #' @param chromosome.lengths Optional chromosome-length information supplied as
 #'   a named numeric vector, a data frame with `CHROM` and `LENGTH` columns, or
 #'   a tabular filepath containing those columns. Explicit values override
@@ -268,7 +169,7 @@
 #'   version, or accession (for example, `"GCA_012345678.2"`). It is recorded in
 #'   the returned settings and the reference-provenance table. It does not alter
 #'   marker coordinates or sequence lengths.
-#' @param window.snps Number of SNPs per window.
+#' @param window.snps Number of SNPs per fixed-count window. Default: `100L`.
 #' @param step.snps Number of SNPs between consecutive window starts. Defaults
 #'   to `window.snps` (non-overlapping windows).
 #' @param window.bp Optional fixed physical window size in base pairs. When
@@ -287,11 +188,9 @@
 #' @param ld.window.max.snps Maximum markers examined in an LD-scaled window.
 #'   This bounds memory and computation. Default:
 #'   \code{ld.window.max.snps = 500}.
-#' @param sensitivity.window.snps Additional fixed-SNP window sizes used for a
-#'   sensitivity analysis. These runs summarise PC1 variance and LD along the
-#'   genome without replacing the primary candidate scan. This additional work
-#'   is opt-in; the default `NULL` skips it. A useful focused set is
-#'   `c(50, 100, 250, 500)`.
+#' @param sensitivity.window.snps Additional fixed-SNP widths for descriptive
+#'   summaries of PC1 variance and LD. Default: `NULL`. For example, use
+#'   `c(50L, 100L, 250L)` on a candidate chromosome.
 #' @param n.pcs Number of local covariance axes retained per window.
 #' @param mds.axes Number of MDS axes used to score unusual windows.
 #' @param outlier.quantile Quantile of the robust window score used as the
@@ -302,20 +201,15 @@
 #'   window.
 #' @param min.candidate.windows Minimum number of consecutive candidate windows
 #'   required to form a candidate region.
-#' @param cluster.k Number of regional PCA clusters. The biological expectation
-#'   for a common polymorphic inversion is often three, representing the two
-#'   homokaryotypes and their heterokaryotype, but this is diagnostic rather
-#'   than proof.
+#' @param cluster.k Number of clusters requested in the regional PC1 k-means
+#'   fit. Default: `3L`.
 #' @param cluster.model.max.k Largest number of regional-PC1 clusters compared
-#'   by the approximate Gaussian BIC diagnostic. Values greater than three can
-#'   flag complex, nested, or multiallelic haploblocks. They never generate
-#'   additional arrangement genotypes automatically. Default: `5`.
+#'   by the approximate Gaussian BIC diagnostic. Default: `5L`.
 #' @param stability.replicates Number of SNP-resampling replicates used to test
-#'   arrangement-assignment stability within every candidate. Use `0` to skip.
-#'   Each replicate samples regional SNPs with replacement, repeats PCA and
-#'   clustering, and compares assignments after matching cluster order on PC1.
-#' @param stability.fraction Fraction of regional SNPs sampled in each stability
-#'   replicate. Default: \code{stability.fraction = 0.8}.
+#'   assignment stability within each candidate. Default: `0L` (skip).
+#' @param stability.fraction Number of SNP draws per replicate as a fraction of
+#'   the usable regional SNP count, rounded with a minimum of two. Draws are
+#'   made with replacement. Default: `0.8`.
 #' @param parallel.core Number of independent R workers used for the local-PCA
 #'   window scan. The default `1` is memory-conscious. Values greater than one
 #'   open a separate read-only GDS connection in each worker, avoiding concurrent
@@ -342,7 +236,7 @@
 #' @param return.ld Logical indicating whether sampled regional LD matrices are
 #'   retained in the result.
 #' @param save.plots Logical indicating whether standard PDF and PNG diagnostic
-#'   figures are written to the results folder.
+#'   figures are written to the results folder. Tables are written in either case.
 #' @param plot.formats One or more of `"png"` and `"pdf"`.
 #' @param random.seed Integer seed used for reproducible k-means clustering.
 #' @param verbose Logical indicating whether progress messages are printed.
@@ -407,8 +301,30 @@
 #'
 #' Stuart KC, Oomen RA, Tigano A, Wellenreuther M, Wold J, Field DL, Mérot C
 #' (2026). A Beginner's Guide to Structural Variants in Eco-Evolutionary
-#' Population Genomics. Molecular Ecology, 35, e70216.
+#' Population Genomics. Molecular Ecology, 35(2), e70216.
 #' \doi{10.1111/mec.70216}.
+#'
+#' Schneller NM, Strugnell JM, Field MA, Johannesson K, Cooke I (2025).
+#' Putting Structural Variants Into Practice: The Role of Chromosomal
+#' Inversions in the Management of Marine Environments.
+#' Molecular Ecology, 34(23), e17776. \doi{10.1111/mec.17776}.
+#'
+#' @seealso [filter_genomic_range()], [genome_scan_context()], and
+#'   `vignette("detecting_inversions", package = "radr")`.
+#'
+#' @examples
+#' \dontrun{
+#' scan <- detect_inversions("filtered.gds", strata = "strata.tsv")
+#' scan$candidates
+#'
+#' # Substitute a candidate chromosome label from your GDS.
+#' focused <- detect_inversions(
+#'   "filtered.gds", strata = "strata.tsv", chromosome = "LG14",
+#'   window.bp = 1000000L, step.bp = 500000L,
+#'   stability.replicates = 200L
+#' )
+#' focused$arrangement.genotypes
+#' }
 #'
 #' @export
 #' @author Thierry Gosselin \email{Thierry.Gosselin@@csiro.au}
