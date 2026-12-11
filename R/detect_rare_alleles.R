@@ -54,6 +54,8 @@
 #'
 #' @seealso \code{\link{detect_paralogs}},
 #'   \code{\link{detect_biallelic_problems}}, \code{\link{filter_ma}}
+#'
+#'   [detect_private_alleles()] for alleles observed in a single sampled stratum.
 #' @author Thierry Gosselin \email{thierrygosselin@@icloud.com}
 #' @export
 #' @examples

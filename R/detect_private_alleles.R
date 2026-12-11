@@ -1,34 +1,52 @@
 #' Detect private alleles
 #'
-#' Identify REF or ALT alleles observed in exactly one stratum among the active
-#' samples and biallelic markers in a GDS. Allele counts are calculated from
-#' active diploid dosages; absence means a count of zero, not missing data.
+#' Identify REF or ALT alleles observed in exactly one sampled stratum among the
+#' active, whitelisted samples and biallelic markers in a GDS. Counts use
+#' complete diploid genotypes. Partially called genotypes are treated as missing.
 #'
-#' Results include call rate and allele count so a private allele supported by
-#' one chromosome can be distinguished from a well-supported private allele.
-#' Use `min.allele.count` and `min.call.rate` to define minimum evidence.
+#' @details
+#' Each stratum must have at least one called genotype at the marker. Any
+#' observed copy in another stratum prevents a private-allele call. Set
+#' `min.allele.count` for support in the stratum with the allele and
+#' `min.call.rate` for call coverage in every stratum.
+#'
+#' Results describe the sampled strata. Use `marker.statistics` to check
+#' the number of calls and called allele copies in each comparison stratum.
+#'
+#' @note
+#' In DArTseq data, sparse sampling, restriction-site dropout, and batch
+#' effects can make an allele appear private even when every stratum meets
+#' the call-rate threshold. See the
+#' [DArTseq private-allele review table](https://thierrygosselin.github.io/radr/articles/using_radr.html#reviewing-private-alleles-in-dartseq-data)
+#' for checks to make before interpreting candidates or using them for
+#' population assignment.
 #'
 #' @param data A GDS filepath or open `SeqVarGDSClass` object.
 #' @param strata Optional sample metadata containing `INDIVIDUALS` and
-#'   `group.column`. If `NULL`, metadata are read from the GDS.
+#'   `group.column`. If `NULL`, metadata are read from the GDS. Supply a group
+#'   for every active, whitelisted sample. To analyse a subset, first select
+#'   those samples in the GDS.
 #' @param group.column Metadata column defining the strata.
 #' @param min.allele.count Minimum allele count in its only observed stratum.
-#' @param min.call.rate Minimum marker call rate required in every stratum.
+#' @param min.call.rate Minimum fraction of samples called at the marker in
+#'   every stratum. The default of zero still requires at least one call.
 #' @param chunk.size Number of variants read at a time.
 #' @param write.files Write result tables.
 #' @param verbose Display progress and summary messages.
 #' @param ... Common arguments: `path.folder` and `internal`.
 #' @return A `private_alleles` object with `private.alleles`,
 #' `stratum.summary`, `marker.statistics`, and output information.
+#' @seealso [detect_rare_alleles()] for minor-allele counts and read-support
+#'   diagnostics.
 #' @author Thierry Gosselin \email{thierrygosselin@@icloud.com}
 #' @export
 #' @examples
 #' \dontrun{
-#' private <- radr::private_alleles(
+#' private <- radr::detect_private_alleles(
 #'   "study.gds", strata = "sample_metadata.tsv"
 #' )
 #' }
-private_alleles <- function(
+detect_private_alleles <- function(
     data, strata = NULL, group.column = "STRATA",
     min.allele.count = 1L, min.call.rate = 0,
     chunk.size = 2000L, write.files = TRUE, verbose = TRUE, ...
@@ -42,11 +60,35 @@ private_alleles <- function(
   )
   on.exit(.analysis_gds_finish(context), add = TRUE)
   gds <- context$gds
+  samples <- genometranslator::extract_individuals_metadata(
+    gds, ind.field.select = "INDIVIDUALS", whitelist = TRUE
+  )
+  markers <- genometranslator::extract_markers_metadata(
+    gds, markers.meta.select = "VARIANT_ID", whitelist = TRUE
+  )
+  SeqArray::seqSetFilter(
+    gds, sample.id = as.character(samples$INDIVIDUALS),
+    variant.id = markers$VARIANT_ID, action = "intersect", verbose = FALSE
+  )
+  .analysis_check_diploid(gds, "Private-allele detection")
   if (!genometranslator::detect_biallelic_markers(gds)) {
     rlang::abort("Private-allele analysis requires active biallelic markers.")
   }
+  if (!is.character(group.column) || length(group.column) != 1L ||
+      is.na(group.column) || !nzchar(group.column)) {
+    rlang::abort("`group.column` must be one non-empty column name.")
+  }
+  sample.id <- as.character(SeqArray::seqGetData(gds, "sample.id"))
+  metadata <- .paralog_read_metadata(strata, gds, sample.id, group.column, FALSE)
+  uncovered <- sum(!sample.id %in% metadata$INDIVIDUALS)
+  if (uncovered > 0L) {
+    rlang::abort(paste0(
+      "Strata metadata are missing for ", uncovered, " active samples. ",
+      "Supply their strata or select the intended samples in the GDS."
+    ))
+  }
   stats <- summarise_genomic_data(
-    gds, strata = strata, group.column = group.column, by.strata = TRUE,
+    gds, strata = metadata, group.column = group.column, by.strata = TRUE,
     chunk.size = chunk.size, write.files = FALSE, verbose = FALSE,
     internal = TRUE, path.folder = context$path.folder
   )$stratum.statistics |>
@@ -58,7 +100,10 @@ private_alleles <- function(
   eligible <- stats |>
     dplyr::group_by(.data$VARIANT_ID) |>
     dplyr::summarise(
-      ALL_GROUPS_CALLABLE = all(.data$CALL_RATE >= min.call.rate),
+      ALL_GROUPS_CALLABLE = all(
+        .data$NUMBER_CALLED > 0L &
+          .data$NUMBER_CALLED / .data$N_SAMPLES >= min.call.rate
+      ),
       .groups = "drop"
     )
   long <- dplyr::bind_rows(

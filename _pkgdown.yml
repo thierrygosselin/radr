@@ -37,6 +37,7 @@ reference:
   contents:
   - detect_all_missing
   - detect_rare_alleles
+  - detect_private_alleles
   - detect_biallelic_problems
   - detect_cnv
   - detect_duplicate_genomes
@@ -85,7 +86,6 @@ reference:
   - beta_estimator
   - ibdg_fh
   - pi
-  - private_alleles
   - private_haplotypes
 
 - title: Specialized analyses

@@ -522,7 +522,9 @@ biallelic <- detect_biallelic_problems(filtered)
 het.outliers <- detect_het_outliers(filtered, strata = sample.metadata)
 diversity <- pi(filtered, strata = sample.metadata)
 fh <- ibdg_fh(filtered, strata = sample.metadata)
-private <- private_alleles(filtered, strata = sample.metadata)
+private <- detect_private_alleles(
+  filtered, strata = sample.metadata, min.allele.count = 3L, min.call.rate = 0.8
+)
 
 filtered <- filtered |>
   filter_fis(strata = sample.metadata, fis.min.threshold = -0.5,
@@ -547,11 +549,96 @@ count scale. It reports expectations from both stratum-specific and pooled
 allele frequencies, so population structure is visible rather than silently
 absorbed into one estimate.
 
-Private alleles are alleles observed in exactly one stratum, subject to allele
-count and call-rate controls. Private haplotypes are stricter:
-`private_haplotypes()` requires multiple variants sharing a genuine `LOCUS`
-and phased genotypes. It does not rename an unphased per-marker genotype as a
-haplotype.
+`detect_private_alleles()` reports a reference or alternate allele observed in
+exactly one active stratum. The allele must meet `min.allele.count` in that
+stratum. Each active stratum needs at least one called genotype at the marker,
+even when `min.call.rate = 0`, and must meet `min.call.rate` using its unrounded
+fraction of called samples. The example cutoffs are illustrative. Choose them
+after examining the per-stratum call rates and allele counts.
+
+`private_haplotypes()` requires phased genotypes for multiple variants sharing a
+genuine `LOCUS`.
+
+#### Rare and private alleles
+
+`detect_rare_alleles()` uses minor-allele copy counts to flag rarity in the
+pooled panel or within a stratum. It also evaluates read depth and heterozygote
+allele balance. `detect_private_alleles()` compares which strata carry each
+allele.
+
+Consider two hypothetical minor alleles in the pooled panel. Assume adequate
+genotype calls in all strata and the default rarity cutoff of three copies.
+
+- **Rare and shared.** One copy in TAS (Tasmania) and one in NZ (New Zealand)
+  give a pooled count of two. Both strata carry the allele.
+- **Private to TAS.** Ten copies in TAS and zero observed copies elsewhere
+  make the allele private to TAS. Its pooled count exceeds the rarity cutoff.
+
+#### Check read support for rare private alleles
+
+Run both functions on the same filtered GDS and strata. The GDS must contain
+allele-specific read depths from VCF `AD` or DArT REF and ALT read counts.
+This example uses up to three minor-allele copies in the stratum where the
+private allele occurs.
+
+```{r rare-private-support, eval=FALSE}
+private <- detect_private_alleles(
+  filtered, strata = sample.metadata, min.allele.count = 1L, min.call.rate = 0.8
+)
+support <- detect_rare_alleles(
+  filtered, strata = sample.metadata, by.strata = TRUE,
+  max.minor.allele.count = 3L, min.call.rate = 0.8, save.plots = FALSE
+)
+
+rare.in.stratum <- support$strata.statistics |>
+  dplyr::filter(GROUP != "OVERALL", IS_RARE)
+
+rare.private <- private$private.alleles |>
+  dplyr::inner_join(
+    rare.in.stratum,
+    by = c("VARIANT_ID", "GROUP", "ALLELE" = "MINOR_ALLELE")
+  ) |>
+  dplyr::select(
+    VARIANT_ID, GROUP, ALLELE, ALLELE_COUNT, CARRIERS_WITH_DEPTH,
+    TOTAL_MINOR_READ_DEPTH, MEDIAN_MINOR_READ_FRACTION_HET, STATUS
+  )
+rare.private
+```
+
+The table shows output from a synthetic GDS. Both alleles have one called
+copy and one carrier with read-depth data.
+
+| `VARIANT_ID` | Stratum | Allele | Minor-allele reads | Median heterozygote minor-read fraction | `STATUS` |
+|---:|---|---|---:|---:|---|
+| 2 | NZ | REF | 1 | 0.05 | `DEPTH_AND_BALANCE_WARNING` |
+| 1 | TAS | ALT | 10 | 0.50 | `SUPPORTED_RARE` |
+
+The **TAS ALT** allele passed the checks with 10 of 20 reads supporting ALT.
+The **NZ REF** allele had just 1 of 20 reads supporting REF. That falls below
+the default total minor-read depth of 6, and its read fraction of 0.05 falls
+below the lower heterozygote balance bound of 0.20.
+
+Matching the allele as well as the marker and stratum keeps the read-support
+diagnostic tied to the same REF or ALT allele. For strata that could not be
+assessed, see `INELIGIBLE_REASON` in `support$strata.statistics`.
+
+#### Reviewing private alleles in DArTseq data
+
+For each candidate `VARIANT_ID`, use `private$marker.statistics` to compare
+`NUMBER_CALLED` with `N_SAMPLES` and review `REF_ALLELE_COUNT` and
+`ALT_ALLELE_COUNT` in every stratum.
+
+| Potential issue | What `detect_private_alleles()` does | What to verify in DArTseq data |
+|---|---|---|
+| Restriction-site polymorphism | A dropout-induced homozygote still counts as a complete call. | Check whether a cut-site variant could prevent recovery of one allele. Validate important candidates with an independent assay or whole-genome sequence data. [Gautier et al. (2013)](https://doi.org/10.1111/mec.12089) |
+| Uneven sequencing depth | Each complete genotype contributes two allele copies, regardless of read depth. | Compare depth across strata and inspect REF and ALT read support where available, especially for low-depth homozygotes. [Andrews et al. (2016)](https://doi.org/10.1038/nrg.2015.28) |
+| Batch effects | Counts alleles by the supplied stratum labels. | Cross-tabulate strata against plates, libraries and sequencing runs. Check whether the signal recurs in independent batches or replicates processed across batches. |
+| Non-random missingness | Requires at least one complete call per stratum and applies `min.call.rate` to the unrounded call fraction in each stratum. | Compare the number of called samples as well as the call rate. Check whether missingness tracks stratum or batch. |
+| Paralogous sequences | Requires biallelic markers and diploid genotypes. Collapsed paralogs can pass these checks. | Investigate unusually high depth, excess heterozygosity, skewed allele balance and multiple reference placements. [Andrews et al. (2016)](https://doi.org/10.1038/nrg.2015.28) |
+| Reference or allelic bias | Counts REF and ALT copies from the supplied genotype calls. | Look for preferential recovery or mapping of one allele. Inspect allele balance in heterozygotes and mapping evidence where available. |
+| Limited geographical sampling | Requires at least `min.allele.count` copies in the focal stratum and checks for any observed copy of that allele in the other sampled strata. | Confirm candidates in additional geographic samples. Use rarefaction when comparing private allelic richness across strata with unequal sample sizes. [Szpiech et al. (2008)](https://doi.org/10.1093/bioinformatics/btn478) |
+| Chromosomal inversions and linkage | Evaluates each marker individually. | Check whether candidate markers tag the same linked block or inversion haplotype. Treat markers in that block as correlated evidence. [Schneller et al. (2025)](https://doi.org/10.1111/mec.17776) |
+| High-grading bias | Identifies candidate alleles in the samples supplied to the function. | For assignment, detect and select candidates using training samples, then evaluate the chosen panel on held-out individuals. [Anderson (2010)](https://doi.org/10.1111/j.1755-0998.2010.02846.x) |
 
 HWE, FIS, and heterozygosity filters are quality-control tools, not automatic
 tests of biological validity. Population mixture, family structure, selection,

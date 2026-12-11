@@ -73,6 +73,22 @@
   tgbase::teardown(context$startup)
 }
 
+.analysis_check_diploid <- function(gds, analysis) {
+  ploidy <- SeqArray::seqSummary(gds, "genotype", verbose = FALSE)$seldim[1L]
+  if (!isTRUE(ploidy == 2L)) {
+    rlang::abort(paste(analysis, "requires diploid genotypes."))
+  }
+  # Alleles beyond the nominal ploidy are stored outside the main array.
+  extra.node <- gdsfmt::index.gdsn(gds, "genotype/extra.index", silent = TRUE)
+  if (is.null(extra.node)) return(invisible(NULL))
+  extra <- gdsfmt::read.gdsn(extra.node)
+  if (!length(extra)) return(invisible(NULL))
+  selection <- SeqArray::seqGetFilter(gds)
+  if (any(selection$sample.sel[extra[1L, ]] & selection$variant.sel[extra[2L, ]])) {
+    rlang::abort(paste(analysis, "requires diploid genotypes."))
+  }
+}
+
 .analysis_metadata <- function(
     gds, strata = NULL, group.column = "STRATA", by.strata = TRUE
 ) {

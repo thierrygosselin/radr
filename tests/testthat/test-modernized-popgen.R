@@ -1,10 +1,9 @@
-make_popgen_gds <- function(readonly = TRUE) {
+make_popgen_gds <- function(readonly = TRUE, records = list(
+  rep("0/1", 12),
+  c(rep("0/0", 6), rep("1/1", 6)),
+  c(rep("0/0", 4), rep("0/1", 4), rep("1/1", 4))
+)) {
   sample.id <- paste0("sample", seq_len(12))
-  records <- list(
-    rep("0/1", 12),
-    c(rep("0/0", 6), rep("1/1", 6)),
-    c(rep("0/0", 4), rep("0/1", 4), rep("1/1", 4))
-  )
   vcf <- tempfile(fileext = ".vcf")
   gds.file <- tempfile(fileext = ".gds")
   writeLines(c(
@@ -74,7 +73,7 @@ test_that("modern population diagnostics are GDS-native and restore filters", {
   biallelic <- detect_biallelic_problems(
     fixture$gds, write.files = FALSE, verbose = FALSE
   )
-  private <- private_alleles(
+  private <- detect_private_alleles(
     fixture$gds, fixture$metadata, write.files = FALSE, verbose = FALSE
   )
   diversity <- pi(
@@ -102,6 +101,100 @@ test_that("modern population diagnostics are GDS-native and restore filters", {
   )))
   expect_identical(before$sample.sel, after$sample.sel)
   expect_identical(before$variant.sel, after$variant.sel)
+})
+
+test_that("private alleles need called genotypes in every comparator stratum", {
+  ref.in.a <- c("0/1", "1/1", "1/1", "1/1")
+  alt.in.a <- c("0/1", "0/0", "0/0", "0/0")
+  c.uncalled <- c("./.", "./.", "./.", "0/1")
+  fixture <- make_popgen_gds(records = list(
+    rep("0/1", 12L),
+    c(ref.in.a, rep("1/1", 8L)),
+    c(alt.in.a, rep("0/0", 4L), c("0/0", "0/0", "./.", "0/0")),
+    c(ref.in.a, rep("1/1", 4L), c.uncalled),
+    c(alt.in.a, rep("0/0", 4L), c.uncalled)
+  ))
+  on.exit({
+    SeqArray::seqClose(fixture$gds)
+    unlink(fixture$files)
+  }, add = TRUE)
+  fixture$metadata$STRATA <- rep(c("A", "B", "C"), each = 4L)
+  SeqArray::seqSetFilter(
+    fixture$gds, sample.id = fixture$sample.id[-c(4L, 8L, 12L)],
+    variant.id = 2:5, verbose = FALSE
+  )
+  before <- SeqArray::seqGetFilter(fixture$gds)
+  run <- function(...) detect_private_alleles(
+    fixture$gds, fixture$metadata, write.files = FALSE, verbose = FALSE, ...
+  )
+
+  result <- run()
+  stats <- result$marker.statistics
+  missing.comparators <- stats[stats$GROUP == "C" & stats$VARIANT_ID %in% 4:5, ]
+  expect_equal(missing.comparators$NUMBER_CALLED, c(0, 0))
+  expect_equal(missing.comparators$CALL_RATE, c(0, 0))
+
+  observed <- result$private.alleles
+  expect_identical(paste(observed$VARIANT_ID, observed$ALLELE), c("2 REF", "3 ALT"))
+  expect_equal(observed$ALLELE_COUNT, c(1, 1))
+  expect_identical(observed$GROUP, c("A", "A"))
+  expect_identical(run(min.call.rate = 0)$private.alleles, observed)
+  expect_identical(run(min.call.rate = 2 / 3)$private.alleles, observed)
+  expect_equal(run(min.call.rate = 2 / 3 + 1e-7)$private.alleles$VARIANT_ID, 2L)
+  expect_true(result$active.selection.restored)
+  expect_identical(SeqArray::seqGetFilter(fixture$gds), before)
+})
+
+test_that("private allele detection rejects haploid genotypes", {
+  fixture <- make_popgen_gds(records = list(c(rep("0", 6L), rep("1", 6L))))
+  on.exit({
+    SeqArray::seqClose(fixture$gds)
+    unlink(fixture$files)
+  }, add = TRUE)
+  expect_error(detect_private_alleles(
+    fixture$gds, fixture$metadata, write.files = FALSE, verbose = FALSE
+  ), "[Dd]iploid")
+})
+
+test_that("private allele detection honours saved sample and marker blacklists", {
+  fixture <- make_popgen_gds(readonly = FALSE, records = list(
+    c(rep("0/0", 11L), "0/1"),
+    c(rep("0/0", 6L), rep("1/1", 6L)),
+    c("0/1", rep("1/1", 11L))
+  ))
+  gds <- fixture$gds
+  on.exit({
+    if (!is.null(gds)) SeqArray::seqClose(gds)
+    unlink(fixture$files)
+  }, add = TRUE)
+  genometranslator::update_genome_gds(
+    gds, node.name = "individuals.meta",
+    value = transform(fixture$metadata, FILTERS = c(
+      rep("whitelist", 11L), "filter.individuals.blacklist"
+    ))
+  )
+  genometranslator::update_genome_gds(
+    gds, node.name = "markers.meta",
+    value = data.frame(
+      VARIANT_ID = 1:3, CHROM = "1", POS = 100L * (1:3),
+      FILTERS = c("whitelist", "filter.genomic.range", "whitelist")
+    )
+  )
+  SeqArray::seqClose(gds)
+  gds <- NULL
+  run <- function(metadata) detect_private_alleles(
+    fixture$files[[2L]], metadata, write.files = FALSE, verbose = FALSE
+  )
+
+  expect_error(run(fixture$metadata[-10L, ]), "sample10|[Mm]etadata")
+  result <- run(fixture$metadata)
+  expect_setequal(result$marker.statistics$VARIANT_ID, c(1L, 3L))
+  expect_equal(
+    unique(result$marker.statistics$N_SAMPLES[result$marker.statistics$GROUP == "B"]),
+    5L
+  )
+  expect_equal(result$private.alleles$VARIANT_ID, 3L)
+  expect_identical(result$private.alleles$ALLELE, "REF")
 })
 
 test_that("FH uses count-scale observed and expected homozygotes", {
