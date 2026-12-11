@@ -1,36 +1,81 @@
-# private haplotypes
+# Detect private phased haplotypes
 
-Minor Allele Frequency filter.
+Construct genuine phased haplotypes across variants sharing a `LOCUS`
+and identify haplotypes observed in exactly one stratum. Unlike the
+historical implementation, this function does not label a single-marker
+diploid genotype string as a haplotype.
 
 ## Usage
 
 ``` r
-private_haplotypes(data, strata = NULL, verbose = TRUE)
+private_haplotypes(
+  data,
+  strata = NULL,
+  group.column = "STRATA",
+  min.variants = 2L,
+  min.haplotype.count = 1L,
+  write.files = TRUE,
+  verbose = TRUE,
+  ...
+)
 ```
 
 ## Arguments
 
 - data:
 
-  A tidy genomic dataframe Used internally in
-  [radr](https://github.com/thierrygosselin/radr) and might be of
-  interest for users. *How to get a tidy data frame ?* Look into
-  genometranslator
-  [`tidy_genome`](https://thierrygosselin.github.io/genometranslator/reference/tidy_genome.html).
+  A GDS filepath or open `SeqVarGDSClass` object.
 
 - strata:
 
-  (optional) A strata file or object in the global environment. The
-  strata is a tab-separated data frame with 2 columns: `INDIVIDUALS` and
-  `STRATA`. If used, the strata will replace the current STRATA or
-  POP_ID in the dataset. Use this argument if you want to find private
-  haplotypes on another hierarchical level, other than POP_ID.
+  Optional metadata containing `INDIVIDUALS` and `group.column`.
+
+- group.column:
+
+  Metadata column defining strata.
+
+- min.variants:
+
+  Minimum variants required to define a haplotype.
+
+- min.haplotype.count:
+
+  Minimum chromosome count in the private stratum.
+
+- write.files:
+
+  Write result and summary tables.
+
+- verbose:
+
+  Display progress and summary messages.
+
+- ...:
+
+  Common arguments: `path.folder` and `internal`.
 
 ## Value
 
-A list with private haplotypes per markers and strata and a summary of
-overall number of private haplotypes per strata.
+A `private_haplotypes` object containing `private.haplotypes`,
+`haplotype.statistics`, `stratum.summary`, and output information.
+
+## Details
+
+A sample-locus observation is usable when every variant is called and
+every heterozygous genotype is phased. Homozygous genotypes do not
+require phase. Loci with fewer than `min.variants` active variants are
+not analysed.
 
 ## Author
 
 Thierry Gosselin <thierrygosselin@icloud.com>
+
+## Examples
+
+``` r
+if (FALSE) { # \dontrun{
+private <- radr::private_haplotypes(
+  "phased.gds", strata = "sample_metadata.tsv"
+)
+} # }
+```

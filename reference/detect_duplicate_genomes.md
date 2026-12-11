@@ -1,6 +1,6 @@
-# Compute pairwise genome similarity or distance between individuals to highligh potential duplicate individuals
+# Compute pairwise genome similarity or distance between individuals to highlight potential duplicate individuals
 
-The function can compute two methods to highligh potential duplicate
+The function can compute two methods to highlight potential duplicate
 individuals.
 
 1.  distance between individuals and/or
@@ -21,6 +21,7 @@ detect_duplicate_genomes(
   blacklist.duplicates = FALSE,
   parallel.core = parallel::detectCores() - 1,
   verbose = TRUE,
+  diff.pop.remove = TRUE,
   ...
 )
 ```
@@ -43,9 +44,8 @@ detect_duplicate_genomes(
 
 - interactive.filter:
 
-  Logical indicating whether an interactive filtering session may
-  display diagnostics and ask for thresholds. Default:
-  `interactive.filter = TRUE`.
+  Logical. When `TRUE`, an interactive R session offers filtering
+  prompts if no positive `dup.threshold` is supplied. Default: `TRUE`.
 
 - detect.duplicate.genomes:
 
@@ -54,8 +54,12 @@ detect_duplicate_genomes(
 
 - dup.threshold:
 
-  Similarity or distance threshold used to identify duplicate genomes. A
-  value of zero turns off filtering. Default: `dup.threshold = 0`.
+  Numeric cutoff between 0 and 1. A positive value applies filtering
+  without prompts. When the distance method is enabled, pairs with
+  relative distance strictly below the cutoff qualify. To filter on
+  genome similarity, set `distance.method = NULL` and `genome = TRUE`.
+  Pairs with a proportion of identical genotypes strictly above the
+  cutoff qualify. The default, `0`, does no automatic filtering.
 
 - distance.method:
 
@@ -97,10 +101,10 @@ detect_duplicate_genomes(
 
 - blacklist.duplicates:
 
-  (optional, logical) With `blacklist.duplicates = TRUE`, after
-  visualization, the user is asked to enter a threshold to filter out
-  duplicates. With the default, the function has no interaction with the
-  user. Default: `blacklist.duplicates = FALSE`.
+  Logical. With no positive cutoff, `TRUE` offers filtering prompts in
+  an interactive R session even with `interactive.filter = FALSE`. In a
+  batch session, supply a positive cutoff when requesting blacklisting.
+  Default: `FALSE`.
 
 - parallel.core:
 
@@ -112,6 +116,13 @@ detect_duplicate_genomes(
   Logical indicating whether progress messages are emitted. Default:
   `verbose = TRUE`.
 
+- diff.pop.remove:
+
+  Logical. For automatic filtering, remove all individuals in a
+  duplicate group if any qualifying pair spans different strata (`TRUE`,
+  the default). Otherwise, keep one individual per duplicate group,
+  preferring the one with the most genotyped markers.
+
 - ...:
 
   Additional arguments passed to lower-level screening or filtering
@@ -119,35 +130,11 @@ detect_duplicate_genomes(
 
 ## Value
 
-A list with potentially 8 objects:
-
-- `$distance `: results of the distance method.
-
-- `$distance.stats`: Summary statistics of the distance method.
-
-- `$pairwise.genome.similarity`: results of the genome method.
-
-- `$genome.stats`: Summary statistics of the genome method.
-
-- `$violin.plot.distance`: violin plot showing the distribution of
-  pairwise distances.
-
-- `$manhattan.plot.distance`: same info different visual with manhattan
-  plot.
-
-- `$violin.plot.genome`: violin plot showing the distribution of
-  pairwise genome similarities.
-
-- `$manhattan.plot.genome`: same info different visual with manhattan
-  plot.
-
-- `$blacklist.id.similar`: blacklisted duplicates.
-
-Saved in the working directory: individuals.pairwise.dist.tsv,
-individuals.pairwise.distance.stats.tsv,
-individuals.pairwise.genome.similarity.tsv,
-individuals.pairwise.genome.stats.tsv, blackliste.id.similar.tsv,
-blacklist.pairs.threshold.tsv
+The genomic data, with blacklisted individuals excluded. The function
+returns an open Genomic Data Structure (GDS) object for GDS input and a
+tidy tibble for tidy input. Pairwise results, summary statistics and
+figures are written in the output directory. The individual blacklist,
+when generated, is written to `blacklist.id.similar.tsv`.
 
 ## Details
 
@@ -191,52 +178,19 @@ Thierry Gosselin <thierrygosselin@icloud.com>
 
 ``` r
 if (FALSE) { # \dontrun{
-# First run and simplest way (if you have the tidy tibble):
-dup <- radr::detect_duplicate_genomes(data = "wombat_tidy.rad")
+# Generate pairwise distance diagnostics for choosing a cutoff.
+radr::detect_duplicate_genomes(data = gds, interactive.filter = FALSE)
 
-# This will use by default:
-# distance.method = "manhattan"
-# genome = FALSE
-# parallel.core = all my CPUs - 1
+# Filter automatically with an example relative distance cutoff.
+filtered <- radr::detect_duplicate_genomes(
+  data = gds, interactive.filter = FALSE, dup.threshold = 0.02
+)
 
-# If you need a tidy tibble: use one of radr \code{tidy_} function or
-# \code{genometranslator::tidy_genome}
-
-
-# To view the manhattan plot:
-dup$manhattan.plot.distance
-
-# to view the data stats
-dup.data.stats <- dup$distance.stats
-
-# to view the data
-dup.data <- dup$distance
-
-# Based on the look of the distribution using both manhattan and boxplot,
-# I can filter the dataset to highlight potential duplicates.
-
-# To run the distance (with euclidean distance instead of the default manhattan,
-# and also carry the second analysis (with the genome method):
-dup <- genometranslator::tidy_genome(
-    data = wombat_tidy_object,
-    strata = "wombat.strata.tsv",
-    vcf.metadata = FALSE
-) %>%
-radr::detect_duplicate_genomes(
-    data = .,
-    distance.method = "euclidean",
-    genome = TRUE
-    )
-
-# to view the data of the genome data
-dup.data <- dup$pairwise.genome.similarity
-
-# Based on the look of the distribution using both manhattan and boxplot,
-# I can filter the dataset based on 98% of identical genotype proportion,
-# to highlight potential duplicates:
-dup.filtered <- dplyr::filter(.data = dup.data, PROP_IDENTICAL > 0.98)
-
-# Get the list of duplicates id
-dup.list.names <- data.frame(INDIVIDUALS = unique(c(dup.filtered$ID1, dup.filtered$ID2)))
+# Filter by genome similarity with example cutoffs for shared markers
+# and the proportion of identical genotypes.
+filtered <- radr::detect_duplicate_genomes(
+  data = gds, interactive.filter = FALSE, distance.method = NULL,
+  genome = TRUE, threshold.common.markers = 0.8, dup.threshold = 0.98
+)
 } # }
 ```

@@ -146,6 +146,11 @@ Run
 for the biological background, guidance on discovery data, SilicoDArT
 and VCF workflows, interpretation, alternative methods, and validation.
 
+## Author
+
+Floriaan Devloo-Delva <Floriaan.Devloo-Delva@csiro.au> and Thierry
+Gosselin <Thierry.Gosselin@csiro.au>
+
 ## Examples
 
 ``` r

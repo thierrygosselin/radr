@@ -1,6 +1,6 @@
-# Filter individuals based on genotyping/missingness rate, heterozygosity and total coverage
+# Filter individuals by sample ID or quality thresholds
 
-Remove individuals with bad QC based on:
+Exclude specified individuals or filter individuals based on:
 
 - missingness (genotyping rate)
 
@@ -28,7 +28,8 @@ filter_individuals(
   filter.individuals.coverage.iqr = NULL,
   parallel.core = parallel::detectCores() - 1,
   verbose = TRUE,
-  ...
+  ...,
+  blacklist.id = NULL
 )
 ```
 
@@ -45,9 +46,10 @@ filter_individuals(
 
 - interactive.filter:
 
-  Logical indicating whether an interactive filtering session may
-  display diagnostics and ask for thresholds. Default:
-  `interactive.filter = TRUE`.
+  Logical. By default, the quality-control filters prompt for thresholds
+  when no blacklist is supplied. With `blacklist.id`, prompts are off
+  unless explicitly enabled in an interactive R session. Use `FALSE` for
+  scripted quality thresholds.
 
 - filter.individuals.missing:
 
@@ -97,6 +99,15 @@ filter_individuals(
   Additional arguments passed to lower-level screening or filtering
   functions.
 
+- blacklist.id:
+
+  Character vector of exact GDS sample IDs or path to a tab-separated
+  file with one column named `INDIVIDUALS`. IDs are read as text,
+  including any leading zeros. Unknown IDs cause an error. Newly
+  blacklisted samples are labelled `filter.individuals.blacklist` in the
+  GDS metadata. Previously recorded reasons are retained. Default:
+  `NULL`.
+
 ## Value
 
 The filtered GDS connection. Individual metadata and active samples are
@@ -104,11 +115,21 @@ updated in place, so the underlying GDS file is modified. Diagnostic
 files, individual blacklists, and filtering parameters are written to
 the function output folder.
 
+## Details
+
+A blacklist can be used on its own or with quality thresholds. It is
+applied before any quality statistics are calculated or thresholds are
+requested. Newly excluded samples are written to
+`blacklist.individuals.by_id.tsv`. If any samples are newly blacklisted,
+[`filter_monomorphic`](https://thierrygosselin.github.io/radr/reference/filter_monomorphic.md)
+checks the remaining samples once, after all individual filters. This
+also runs for a blacklist-only call.
+
 ## Interactive version
 
-The function first displays sample-level missingness, heterozygosity,
-and coverage diagnostics. It then proceeds through the following
-branches:
+The function applies any supplied `blacklist.id` automatically. It then
+displays missingness, heterozygosity, and coverage diagnostics for the
+remaining samples and offers the following filters:
 
 1.  Missingness: asks whether to blacklist samples. If yes, choose the
     boxplot-outlier statistic or enter the maximum tolerated missing
@@ -146,8 +167,22 @@ Thierry Gosselin <thierrygosselin@icloud.com>
 if (FALSE) { # \dontrun{
 genome <- genometranslator::read_genome("my_genome.gds")
 
-# Inspect all available sample QC statistics interactively.
-genome <- radr::filter_individuals(data = genome)
+# Exclude known IDs on a working copy of the GDS.
+genome <- radr::filter_individuals(
+  data = "my_genome_copy.gds",
+  blacklist.id = c("sample_001", "sample_002"),
+  interactive.filter = FALSE
+)
+
+# Use a TSV with header INDIVIDUALS.
+genome <- radr::filter_individuals(
+  data = genome, blacklist.id = "blacklist.tsv", interactive.filter = FALSE
+)
+
+# Apply the blacklist first, then review the remaining samples interactively.
+genome <- radr::filter_individuals(
+  data = genome, blacklist.id = "outliers.tsv", interactive.filter = TRUE
+)
 
 # Alternatively, start from a separate unfiltered GDS for a scripted run.
 scripted_genome <- genometranslator::read_genome("my_genome_scripted.gds")

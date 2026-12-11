@@ -1,49 +1,24 @@
-# Heterozygosity filter
+# Filter heterozygosity outliers
 
-Observed Heterozygosity based filtering. The filter arguments of
-`filter_het` allows you to test rapidly if departure from realistic
-expectations of heterozygosity statistics are a problem in downstream
-analysis.
-
-**Filter target:** Individuals and/or markers, depending on the selected
-arguments.
-
-1.  Highlight outliers individual's observed heterozygosity for a quick
-    diagnostic of mixed samples or poor polymorphism discovery. The
-    statistic is also contrasted with missing data to help differentiate
-    problems. (also computed in
-    [detect_mixed_genomes](https://thierrygosselin.github.io/radr/reference/detect_mixed_genomes.md))
-
-2.  The observed heterozygosity in the dataset: an assembly artefact, a
-    genotyping problem, a problem of population groupings or a reliable
-    signal of biological polymorphism? Detect assembly artifact or
-    genotyping problem (e.g. under/over-splitting loci) by looking at
-    marker's observed heterozygosity statistics by population or
-    overall.
-
-3.  Use haplotype or snp level statistics. When the haplotype approach
-    is selected, consistencies of heterozygosity statistics along the
-    read are highlighted.
-
-4.  Interactive approach help by visualizing the data before making a
-    decision on thresholds.
+Filter active GDS individuals and markers using observed heterozygosity.
+Individual statistics are calculated first. When individuals are
+removed, marker statistics are recalculated from the remaining active
+samples before marker filtering. This avoids applying stale marker
+heterozygosity estimates.
 
 ## Usage
 
 ``` r
 filter_het(
-  interactive.filter = TRUE,
   data,
   strata = NULL,
-  ind.heterozygosity.threshold = NULL,
-  het.approach = c("SNP", "overall"),
-  het.threshold = 1,
-  het.dif.threshold = 1,
-  outlier.pop.threshold = 1,
-  helper.tables = FALSE,
-  coverage.info = FALSE,
-  filename = NULL,
-  parallel.core = parallel::detectCores() - 1,
+  group.column = "STRATA",
+  individual.range = NULL,
+  marker.range = NULL,
+  strata.threshold = 1L,
+  min.individual.call.rate = 0,
+  min.marker.call.rate = 0.8,
+  chunk.size = 2000L,
   verbose = TRUE,
   ...
 )
@@ -51,224 +26,68 @@ filter_het(
 
 ## Arguments
 
-- interactive.filter:
-
-  (optional, logical) Do you want the filtering session to be
-  interactive. With the default, the user is asked to see figures of
-  distribution before making decisions for filtering with heterozygosity
-  statistics. Default: `interactive.filter = TRUE`.
-
 - data:
 
-  A GDS filename or open `SeqVarGDSClass` object.
+  A GDS filepath or open `SeqVarGDSClass` object.
 
 - strata:
 
-  Optional strata file or object containing individual and group
-  information. Default: `strata = NULL`.
+  Optional metadata containing `INDIVIDUALS` and `group.column`.
 
-- ind.heterozygosity.threshold:
+- group.column:
 
-  (string, double, optional) Blacklist individuals based on observed
-  heterozygosity (averaged across markers).
+  Metadata column defining strata.
 
-  The string contains 2 thresholds values (min and max). The values are
-  proportions (0 to 1), where 0 turns off the min threshold and 1 turns
-  off the max threshold. Individuals with mean observed heterozygosity
-  higher (\>) or lower (\<) than the thresholds will be blacklisted.
+- individual.range:
 
-  A value of `NULL` turns off filtering while retaining the plots and
-  heterozygosity tables. Default: `ind.heterozygosity.threshold = NULL`.
+  Permitted individual observed-heterozygosity range. Use `NULL` to
+  retain all individuals.
 
-- het.approach:
+- marker.range:
 
-  (Character string). First value, `"SNP"` or `"haplotype"`. The
-  haplotype approach considers the statistic consistency on the read
-  (locus/haplotype). The major difference: the haplotype approach
-  results in blacklisting the entire locus/haplotype with all the SNPs
-  on the read. With the SNP approach, SNPs are independently analyzed
-  and blacklisted. The second value, will use the statistics by
-  population `"pop"` or will consider the data overall, as 1 large group
-  `"overall"`. Default: `het.approach = c("SNP", "overall")`.
+  Permitted marker observed-heterozygosity range within strata. Use
+  `NULL` to retain all markers.
 
-- het.threshold:
+- strata.threshold:
 
-  Number Biallelic markers usually max 0.5. But departure from this
-  value is common. The higher the proportion threshold, the more relaxed
-  the filter is. With default there is no filtering. Default:
-  `het.threshold = 1`.
+  Number or proportion of eligible strata that must violate
+  `marker.range` before marker removal.
 
-- het.dif.threshold:
+- min.individual.call.rate:
 
-  Number (0 - 1). For `het.approach = "haplotype"` only. You can set a
-  threshold for the difference in het along your read. Set the number
-  your willing to tolerate on the same read/haplotype. e.g. if you have
-  2 SNP on a read/haplotype and on as a het of 0.9 and the other 0.1 and
-  you set `het.dif.threshold = 0.3`, this markers will be blacklisted.
-  You should strive to have similar statistics along short read like
-  RAD. The higher the proportion threshold, the more relaxed the filter
-  is. With default, there is no filtering and all the range of
-  differences are allowed. Default: `het.dif.threshold = 1`.
+  Minimum individual call rate.
 
-- outlier.pop.threshold:
+- min.marker.call.rate:
 
-  (integer, optional) Useful to incorporate problematic populations
-  dragging down polymorphism discovery, but still wanted for analysis.
-  Use this threshold to allow variance in the number of populations
-  passing the thresholds described above. e.g. with
-  `outlier.pop.threshold = 2`, you tolerate a maximum of 2 populations
-  failing the `het.threshold` and/or `het.dif.threshold`. Manage outlier
-  markers, individuals and populations downstream with blacklists and
-  whitelists produced by the function. See details for more information.
-  Default: `outlier.pop.threshold = 1`.
+  Minimum marker call rate within a stratum.
 
-- helper.tables:
+- chunk.size:
 
-  (logical) Output tables that show the number of markers blacklisted or
-  whitelisted based on a series of automatic thresholds to guide
-  decisions. When `interactive.filter == TRUE`, helper tables are
-  written to the directory. Default: `helper.tables = FALSE`.
-
-- coverage.info:
-
-  (optional, logical) Use `coverage.info = TRUE`, if you want to
-  visualize the relationshio between locus coverage and locus observed
-  heterozygosity statistics. Coverage information is required (e.g. in a
-  vcf file...). Default: `coverage.info = FALSE`.
-
-- filename:
-
-  Optional prefix for writing the filtered tidy genomic data as an Arrow
-  Parquet file. The extension `.arrow.parquet` is appended. Default:
-  `filename = NULL`.
-
-- parallel.core:
-
-  Number of workers available for parallel operations. Default:
-  `parallel.core = parallel::detectCores() - 1`.
+  Number of variants read at a time.
 
 - verbose:
 
-  Logical. Display progress messages. Default: `verbose = TRUE`.
+  Display progress and summary messages.
 
 - ...:
 
-  Additional arguments passed to lower-level screening or filtering
-  functions.
+  Common argument `path.folder`.
 
 ## Value
 
-A named list containing the filtered tidy data (`tidy.filtered.het`),
-marker whitelist and blacklist, strata, filtering parameters, individual
-and marker heterozygosity statistics, blacklisted individuals, helper
-tables, and the generated diagnostic plots. Use `names(result)` to
-inspect all available components. Unlike the newer metadata-only GDS
-filters, this function currently returns its filtered genomic data in
-the `tidy.filtered.het` component.
+The filtered open GDS connection with complete filter audit files.
 
-## Details
+## Author
 
-**outlier.pop.threshold**
-
-If your a regular radr user, you've seen the `pop.num.threshold`.
-`outlier.pop.threshold`, is different and requires more thinking,
-because the number of populations genotyped potentially vary across
-markers, which makes the use of `pop.num.threshold` less optimal. e.g.
-If only 4 populations out of 10 are genotyped, for a marker you want to
-keep, using `pop.num.threshold = 0.6` will lead to unwanted results and
-inconsistensis. It's easier to tolerate outliers with this new approach:
-`outlier.pop.threshold = 2`.
-
-**Individual observed heterozygosity (averaged across markers):** To
-help discard an individual based on his observed heterozygosity
-(averaged across markers), use the manhanttan plot to:
-
-1.  contrast the individual with population and overall samples.
-
-2.  visualize the impact of missigness information (based on population
-    or overall number of markers) and the individual observed
-    heterozygosity. The larger the point, the more missing genotypes.
-
-**Outlier above average:**
-
-- potentially represent two samples mixed together (action: blacklist),
-  or...
-
-- a sample with more sequecing effort (point size small): did you merge
-  your replicates fq files ? (action : keep and monitor)
-
-- a sample with poor sequencing effort (point size large) where the
-  genotyped markers are all heterozygotes, verify this with missingness
-  (action: discard)
-
-In all cases, if there is no bias in the population sequencing effort,
-the size of the point will usually be "average" based on the population
-or overall number of markers.
-
-You can visualize individual observed heterozygosity, choose thresholds
-and then visualize, choose thresholds and filter markers based on
-observed heterozygosity in one run with: radr `filter_het`.
-
-**Outlier below average:**
-
-- A point with a size larger than the population or overall average (=
-  lots of missing): the poor polymorphism discovery of the sample is
-  probably the result of bad DNA quality, a bias in sequencing effort,
-  etc. (action: blacklist)
-
-- A point with a size that looks average (not much missing): this sample
-  requires more attention (action: blacklist) and conduct more tests.
-  e.g. for biallelic data, look for coverage imbalance between ALT/REF
-  allele. At this point you need to distinguish between an artifact of
-  poor polymorphism discovery or a biological reason (highly inbred
-  individual, etc.).
-
-## Interactive version
-
-The interactive workflow has four stages:
-
-1.  Inspect individual heterozygosity Manhattan and box plots for
-    unusually high or low samples and compare the pattern with
-    missingness.
-
-2.  Enter the minimum individual heterozygosity threshold, where 0 turns
-    off the lower filter, followed by the maximum threshold, where 1
-    turns off the upper filter.
-
-3.  Choose `"haplotype"` or `"SNP"`, then choose `"overall"` or `"pop"`.
-    Haplotype filtering evaluates consistency among SNPs on a locus; SNP
-    filtering treats variants independently.
-
-4.  Enter `het.threshold`. With the haplotype approach, also enter
-    `het.dif.threshold`. With the population approach, enter
-    `outlier.pop.threshold`, the number of outlier populations
-    tolerated.
-
-The console explains each threshold immediately before requesting it and
-shows examples of its effect. Use `interactive.filter = FALSE` with
-explicit threshold and approach arguments for a reproducible analysis.
-
-## See also
-
-[plot_density_distribution_het](https://thierrygosselin.github.io/radr/reference/plot_density_distribution_het.md)
+Thierry Gosselin <thierrygosselin@icloud.com>
 
 ## Examples
 
 ``` r
 if (FALSE) { # \dontrun{
-genome <- genometranslator::read_genome("my_genome.gds")
-
-# Inspect individual and marker heterozygosity and choose thresholds.
-het_result <- radr::filter_het(data = genome)
-
-# Reproducible SNP-level filtering across the complete dataset.
-het_result <- radr::filter_het(
-  data = genome,
-  interactive.filter = FALSE,
-  ind.heterozygosity.threshold = c(0.02, 0.08),
-  het.approach = c("SNP", "overall"),
-  het.threshold = 0.60
+genome <- radr::filter_het(
+  genome, strata = "sample_metadata.tsv",
+  individual.range = c(0.05, 0.35), marker.range = c(0, 0.8)
 )
-filtered_genome <- het_result$tidy.filtered.het
 } # }
 ```

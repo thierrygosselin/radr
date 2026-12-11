@@ -1,6 +1,6 @@
-# GBS/RADseq short and long distance linkage disequilibrium pruning
+# Filter linkage disequilibrium
 
-SNP short and long distance linkage disequilibrium pruning.
+Prune short- and long-distance linkage disequilibrium in a GDS.
 
 **Filter target:** Markers.
 
@@ -90,7 +90,11 @@ filter_ld(
 
   (optional, double) The threshold to prune SNP based on Long Distance
   Linkage Disequilibrium. The argument filter.long.ld is the absolute
-  value of measurement. Default: `filter.long.ld = NULL`.
+  value of measurement. With `ld.method = "r2"`, this is a
+  squared-correlation threshold in both pruning branches. The basic
+  SNPRelate branch converts it internally to a correlation threshold;
+  the supplied value is retained for reporting. Default:
+  `filter.long.ld = NULL`.
 
 - parallel.core:
 
@@ -114,10 +118,9 @@ filter_ld(
 
 ## Value
 
-The filtered data in the same representation as the input. GDS marker
-metadata and active variants are updated in place. LD summaries, plots,
-marker lists, and filtering parameters are written to the output folder
-when applicable.
+The input GDS with marker metadata and active variants updated in place.
+LD summaries, plots, marker lists, and filtering parameters are written
+to the output folder when applicable.
 
 ## Details
 

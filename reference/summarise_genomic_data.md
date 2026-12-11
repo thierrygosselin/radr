@@ -1,42 +1,95 @@
 # Summarise genomic data
 
-Calculate summary statistics from tidy genomic data or a GDS file.
-Statistics are calculated by population and marker and include REF and
-ALT allele frequencies, observed and expected heterozygosity, and the
-inbreeding coefficient (FIS).
+Calculate allele-frequency, missingness, and heterozygosity statistics
+from active biallelic markers and samples in a GDS. Genotypes are read
+in chunks.
 
 ## Usage
 
 ``` r
-summarise_genomic_data(data, path.folder = NULL, digits = 4, verbose = TRUE)
+summarise_genomic_data(
+  data,
+  strata = NULL,
+  group.column = "STRATA",
+  by.strata = TRUE,
+  chunk.size = 2000L,
+  digits = 6L,
+  write.files = TRUE,
+  verbose = TRUE,
+  ...
+)
 ```
 
 ## Arguments
 
 - data:
 
-  Tidy genomic data or a Genomic Data Structure (GDS) file or object:
+  A GDS filepath or an open `SeqVarGDSClass` object.
 
-  - tidy data
+- strata:
 
-  - Genomic Data Structure (GDS)
+  Optional data frame or TSV containing `INDIVIDUALS` and
+  `group.column`. If `NULL`, metadata are read from the GDS.
 
-  *How to get GDS and tidy data ?* Use
-  [`read_genome`](https://thierrygosselin.github.io/genometranslator/reference/read_genome.html)
-  to import supported formats and
-  [`tidy_genome`](https://thierrygosselin.github.io/genometranslator/reference/tidy_genome.html)
-  when a tidy table is needed.
+- group.column:
 
-- path.folder:
+  Metadata column used for stratified summaries.
 
-  (path, optional) By default will print results in the working
-  directory. Default: `path.folder = NULL`.
+- by.strata:
+
+  Calculate group summaries in addition to pooled summaries.
+
+- chunk.size:
+
+  Number of active variants read at a time.
 
 - digits:
 
-  (integer, optional). Default: `digits = 4`.
+  Decimal places used in returned and written tables.
+
+- write.files:
+
+  Write summary tables to disk.
 
 - verbose:
 
-  Logical indicating whether progress messages are emitted. Default:
-  `verbose = TRUE`.
+  Display progress and summary messages.
+
+- ...:
+
+  Common arguments: `path.folder` and `internal`.
+
+## Value
+
+A `summarise_genomic_data` object containing `marker.statistics`,
+`stratum.statistics`, `group.summary`, `path.folder`, `output.files`,
+and `active.selection.restored`. The function does not alter persistent
+filters.
+
+## Details
+
+`ALT_FREQUENCY` is the VCF ALT-allele frequency. In contrast,
+`MINOR_ALLELE_FREQUENCY` is the smaller REF or ALT frequency and is
+always between zero and 0.5. In stratified results,
+`POOLED_MINOR_ALLELE_FREQUENCY` tracks the allele that is minor in the
+pooled sample even where that allele is locally common or fixed.
+
+## FIS
+
+`FIS` is `1 - Ho / He`. It is `NA` for monomorphic markers because
+expected heterozygosity is zero and the coefficient is undefined.
+
+## Author
+
+Thierry Gosselin <thierrygosselin@icloud.com>
+
+## Examples
+
+``` r
+if (FALSE) { # \dontrun{
+x <- radr::summarise_genomic_data(
+  "study.gds", strata = "sample_metadata.tsv"
+)
+x$marker.statistics
+} # }
+```

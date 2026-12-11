@@ -5,7 +5,13 @@ Minor Allele diagnostic, help choose a filter threshold.
 ## Usage
 
 ``` r
-diagnostic_ma(data, group.rank, filename = NULL)
+diagnostic_ma(
+  data,
+  group.rank,
+  filename = NULL,
+  strata = NULL,
+  group.column = "STRATA"
+)
 ```
 
 ## Arguments
@@ -25,6 +31,14 @@ diagnostic_ma(data, group.rank, filename = NULL)
 - filename:
 
   (optional) Name of the file written to the working directory.
+
+- strata:
+
+  Optional sample metadata containing `INDIVIDUALS` and `group.column`.
+
+- group.column:
+
+  Metadata column used to calculate local MAF.
 
 ## Details
 

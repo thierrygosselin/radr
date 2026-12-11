@@ -161,11 +161,6 @@ observed heterozygosity in one run with: radr
 heterozygosity and missing data, try changing the genotyping rate
 required to keep markers and/or individuals.
 
-## Note
-
-Thanks to Peter Grewe for very useful comments on previous version of
-this function.
-
 ## Author
 
 Thierry Gosselin <thierrygosselin@icloud.com>

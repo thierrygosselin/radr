@@ -9,6 +9,12 @@ genotype groups, LD, recombination, diversity, and structural evidence.
 These references should be read before treating a local-structure signal
 as an inversion.
 
+Stuart, Oomen, Tigano, Wellenreuther, Wold, Field, and Mérot (2026)
+provide the broader structural-variant framework used here: SVs are
+genomic intervals, their apparent type depends on the reference and
+discovery technology, and population-genomic signals must be separated
+from structural confirmation.
+
 [`detect_inversions()`](https://thierrygosselin.github.io/radr/reference/detect_inversions.md)
 is a screening tool for finding genomic regions whose local population
 structure is unusual relative to the rest of a GDS dataset. It is
@@ -21,6 +27,10 @@ but they do not directly demonstrate reversed chromosome orientation or
 locate physical breakpoints. Use long reads, split reads, discordant
 read pairs, linkage maps, comparative assemblies, or cytogenetics for
 structural confirmation.
+
+Schneller et al. (2025) review how chromosomal inversions can affect
+adaptation and fitness in marine species, and what this variation can
+mean for fisheries management units and marine protected area design.
 
 **Caution: do not scan unfiltered or batch-confounded data.** Structured
 missingness, uneven depth, allele dropout, paralogs, close relatives,
@@ -63,6 +73,8 @@ similar datasets already used in `radr`. In particular,
   detection;
 - evaluates regional PCA groups quantitatively instead of treating a
   requested three-group k-means solution as evidence by itself;
+- represents joined candidate signals as genomic intervals and exports
+  both a one-based TSV and a zero-based, half-open BED file;
 - summarises heterozygosity, overall and within-group LD, candidate
   boundaries, flanking windows, internal transitions, and window-size
   sensitivity;
@@ -71,6 +83,12 @@ similar datasets already used in `radr`. In particular,
   sensitivity sets;
 - accepts centromere, low-recombination, repeat, and assembly-gap
   annotations without allowing them to determine the candidate calls;
+- records the reference assembly identifier, reference path,
+  chromosome-length provenance, and coordinate conventions;
+- separates screening strength from the structural status
+  `unvalidated SNP-supported haploblock`;
+- warns when more than three regional-PC1 clusters better describe a
+  candidate, without inventing additional arrangement genotypes;
 - explicitly records the consequences of missing-data filtering and
   temporary mean imputation for RADseq interpretation; and
 - writes reproducible tables and publication-ready `ggplot2` diagnostics
@@ -194,8 +212,8 @@ A convincing candidate normally combines several lines of evidence:
     that differs from the genomic background.
 2.  **Three genotype groups:** regional PCA may show two homokaryotype
     groups and an intermediate heterokaryotype group.
-3.  **Heterozygosity:** the intermediate group is often more
-    heterozygous within the region than the two outer groups.
+3.  **Heterozygosity:** the intermediate group is expected to be more
+    heterozygous at SNPs that distinguish the two arrangements.
 4.  **Extended LD:** SNPs across the region show elevated linkage
     disequilibrium.
 5.  **Genomic continuity:** the signal spans adjacent markers and does
@@ -210,6 +228,45 @@ A convincing candidate normally combines several lines of evidence:
 None of these criteria alone proves an inversion. For example, LD may be
 uneven inside an old inversion because gene conversion and double
 crossovers permit some gene flux between arrangements.
+
+### When AB has similar heterozygosity to AA and BB
+
+At a SNP where A and B usually carry different alleles, a putative AB
+heterokaryotype is likely to carry both. Across the whole interval,
+however, AB can have similar observed heterozygosity to AA and BB.
+Biologically, the arrangements may have diverged little, may still
+exchange genetic material, or may each retain substantial variation
+within the arrangement. Technically, a RADseq panel may capture few SNPs
+that distinguish the arrangements. Low read depth or allele dropout can
+cause true heterozygotes to be called homozygous or missing, and
+differences in filtering or call rate can change which loci contribute
+to each group’s estimate.
+
+Compare the same individuals in the three putative karyotype groups
+twice:
+
+1.  **All quality-filtered SNPs in the candidate interval.** For each
+    individual, divide the number of heterozygous calls by the number of
+    called diploid genotypes in the interval. Use observed calls and
+    exclude missing genotypes from the denominator, even if they were
+    imputed for PCA.
+2.  **SNPs that distinguish the arrangements.** From the same interval,
+    identify well-genotyped SNPs with a large allele-frequency
+    difference between putative AA and BB. Require adequate numbers of
+    called individuals in both groups and check call rates in AB as
+    well. Recalculate the same per-individual proportion using this
+    subset.
+
+Plot or summarise the individual values by group for both SNP sets.
+Report the number of SNPs in each set and check whether the number of
+called loci per individual, read depth, or sequencing batch differs
+among groups. Similar heterozygosity across the interval alongside
+higher AB heterozygosity at distinguishing SNPs is consistent with
+differences concentrated at a subset of markers. If the groups also look
+similar at the distinguishing SNPs, revisit the genotype quality and
+group assignments. When the same data were used to define the groups and
+select the SNPs, this is an internal consistency check. Independent data
+are needed to confirm the inversion.
 
 ## Lessons from empirical fish examples
 
@@ -299,6 +356,16 @@ insufficient data. Where dense sequence data and defensible population
 groups are available, F\_{ST}, diversity, and d\_{XY} provide valuable
 downstream validation alongside the `radr` candidate scan.
 
+Akopyan et al. analysed approximately 1.4x whole-genome Illumina data
+with genotype likelihoods in ANGSD. This is a useful model for a later
+validation stage when coverage is low: uncertainty-aware estimates of
+differentiation, diversity and absolute divergence can complement the
+hard-genotype regional PCA and LD screening performed here. It should
+not be read as meaning that
+[`detect_inversions()`](https://thierrygosselin.github.io/radr/reference/detect_inversions.md)
+accepts ANGSD likelihoods directly; likelihood-based downstream analyses
+require an appropriate likelihood-aware workflow.
+
 ### Cross-reference candidates with chromosome-resolved F\_{ST}
 
 Population differentiation is most informative when it is plotted along
@@ -384,6 +451,69 @@ relative differentiation with d\_{XY}, within-population diversity,
 recombination, and structural evidence, as illustrated by Akopyan et
 al. (2025).
 
+### Compare windowed nucleotide diversity and absolute divergence
+
+Use
+[`radr::pi()`](https://thierrygosselin.github.io/radr/reference/pi.md)
+to estimate nucleotide diversity (\pi) within each sampling stratum and
+`assigner::dxy()` to estimate absolute divergence (d\_{XY}) between
+pairs of strata. Use the same independently defined strata as in the
+F\_{ST} analysis. Compare the candidate interval with its flanks and
+with other regions of comparable callability. A high F\_{ST} peak with
+low \pi and little change in d\_{XY} is consistent with reduced
+within-stratum diversity. Elevated d\_{XY} indicates more observed
+differences between strata per callable base. Use independent structural
+evidence to establish breakpoints and orientation (Cruickshank and Hahn,
+2014).
+
+Prepare a separate all-sites genomic data structure (GDS) containing
+site-level calls at both variable and invariant positions. Retain rare
+variants and callable invariant records, and encode genotypes that fail
+quality filters as missing. Use the same reference assembly and sample
+set as for the candidate scan. The single-nucleotide polymorphism (SNP)
+panel used for discovery, particularly after allele-frequency filtering
+or linkage disequilibrium pruning, supports summaries conditional on
+those retained markers. Per-base estimates need the all-sites dataset.
+
+For reference-aligned restriction-site associated DNA sequencing
+(RADseq), set `vcf.all = TRUE` in `stackr::run_populations()` to export
+fixed and variable sites from the retained Stacks loci. Import the
+all-sites Variant Call Format (VCF) file with
+[`genometranslator::read_vcf()`](https://thierrygosselin.github.io/genometranslator/reference/read_vcf.html)
+using `all.sites = TRUE` and `filter.haplotype.format = FALSE`. Here
+per-base estimates describe the callable sequence within the retained
+loci. [Stacks `--vcf-all`
+documentation](https://catchenlab.life.illinois.edu/stacks/changelog.php)
+
+``` r
+
+all_sites_gds <- "all_sites.gds"
+strata <- readr::read_tsv("strata.tsv", col_types = readr::cols(.default = "c"))
+window_bp <- 1000000L
+
+diversity <- radr::pi(
+  all_sites_gds, strata = strata, all.sites = TRUE,
+  window.size = window_bp, write.files = FALSE
+)
+divergence <- assigner::dxy(
+  all_sites_gds, strata = strata, all.sites = TRUE,
+  window.size = window_bp
+)
+
+diversity$window.statistics
+divergence$window.statistics
+```
+
+Both functions also return `linkage.group.statistics`. Match the fixed
+window width and coordinate origin to the F\_{ST} scan, and check the
+final window endpoints before joining the tables. For each stratum or
+pair, inspect `N_CALLABLE_BASES` and `COUNT_COMPARISONS` alongside the
+estimate. A called invariant site adds valid comparisons and zero
+differences. Missing genotypes contribute no comparisons, and a window
+with no valid pairs gives `NA`. The estimates pool differing and
+comparable pairs across sites, following Korunes and Samuk (2021) and
+their 2022 corrigendum.
+
 ### Rainbow trout across populations: inversion signals are context-dependent
 
 Campbell, Anderson, Garza, and Pearse (2021) compared independently
@@ -419,7 +549,7 @@ The analysis is not one PCA per linkage group. Instead:
 4.  distances between window representations are calculated;
 5.  multidimensional scaling (MDS) places similar windows together and
     unusual windows farther from the genomic background;
-6.  contiguous unusual windows are joined into candidate regions;
+6.  contiguous unusual windows are joined into candidate intervals;
 7.  a regional PCA, clustering, heterozygosity summary, and LD summary
     are calculated for each candidate.
 
@@ -492,11 +622,12 @@ inv$path.folder
 ```
 
 The first call is the normal starting point. It scans the filtered
-genome before LD pruning and reports candidate regions without requiring
-the user to choose a large set of tuning values. The second call adds
-SNP-window sensitivity, assignment stability, retained LD matrices, and
-more parallel workers. These extra diagnostics are valuable, but they
-need not be paid for before the basic signal has been located.
+genome before LD pruning and reports candidate intervals without
+requiring the user to choose a large set of tuning values. The second
+call adds SNP-window sensitivity, assignment stability, retained LD
+matrices, and more parallel workers. These extra diagnostics are
+valuable, but they need not be paid for before the basic signal has been
+located.
 
 `strata` requires `INDIVIDUALS`. Its rows act as a sample whitelist and
 its other columns remain descriptive metadata. Include useful variables
@@ -572,9 +703,17 @@ than scanning the complete FASTA:
 
 inv <- detect_inversions(
   data = genome,
-  reference.genome = "genome.fasta"
+  reference.genome = "genome.fasta",
+  reference.id = "assembly accession or version"
 )
 ```
+
+`reference.id` is descriptive: it does not alter the GDS or its
+coordinates. The result folder records it in
+`reference_assembly_context.tsv` together with the FASTA path,
+chromosome-length provenance, and coordinate conventions. This
+information should accompany every reported interval because the
+apparent SV type and its coordinates depend on the reference assembly.
 
 Without declared sequence lengths, the largest observed marker position
 is used only as a labelled fallback. It underestimates chromosome length
@@ -752,7 +891,7 @@ candidate1$assignment_stability
 candidate1$metadata_audit
 candidate1$metadata_contingency
 candidate1$scores |>
-  dplyr::select(individual, arrangement, arrangement_dosage,
+  dplyr::select(INDIVIDUALS, arrangement, arrangement_dosage,
                 arrangement_confidence, assignment_stability)
 ```
 
@@ -862,7 +1001,7 @@ candidate1$coverage_source
 candidate1$technical_summary
 
 candidate1$scores |>
-  dplyr::select(individual, arrangement, call_rate, mean_depth,
+  dplyr::select(INDIVIDUALS, arrangement, call_rate, mean_depth,
                 mean_heterozygote_allele_balance)
 
 inv$output.files$plots$`INV-CAND-1_coverage_call_rate`
@@ -903,7 +1042,9 @@ an estimator such as `assigner::fst_WC84()`.
 Dxy is not calculated among AA, AB, and BB. In particular, AB is an
 inferred heterokaryotype rather than an independently sampled
 evolutionary lineage. Population-level Dxy belongs in a later comparison
-among genuine populations or lineages.
+among genuine populations or lineages. See the [windowed diversity and
+divergence
+workflow](#compare-windowed-nucleotide-diversity-and-absolute-divergence).
 
 ## Mean imputation: what it does
 
@@ -1018,14 +1159,23 @@ included explicitly. Otherwise a large haploblock can dominate
 clustering and make one regional feature look like genome-wide
 structure.
 
-## Interpreting coordinates
+## Interpreting candidate intervals
 
+Local-PCA windows are computational units. The biological candidate is
+reported as a genomic **interval**, not as a window or point position.
 The candidate `start` and `end` values are the outer marker coordinates
 of the selected windows. They depend on window size, step size, marker
 density, missingness filters, and the reference assembly. Report them as
 an approximate inversion-associated interval. With RADseq data, there
 may be a substantial gap between the last marker outside the signal and
 the first marker inside it.
+
+`candidate_inversion_intervals.tsv` retains the one-based GDS marker
+coordinates. `candidate_inversion_intervals.bed` uses standard
+zero-based, half-open BED coordinates and can be intersected with
+centromeres, repeats, genes, recombination maps, assembly gaps, or
+independently called SVs. These files describe marker-supported
+intervals, not structurally validated breakpoints.
 
 A defensible report might state:
 
@@ -1069,6 +1219,13 @@ simple screening grade. Important columns include:
   low-recombination or centromeric candidate, technical or
   assembly-associated region, or another structural-variation-associated
   haploblock; and
+- `structural_status`: explicitly distinguishes the SNP-supported screen
+  from physical confirmation and is initially
+  `unvalidated SNP-supported haploblock`;
+- `complex_haploblock_warning` and `complex_haploblock_reason`: identify
+  a regional-PC1 result for which more than three clusters are preferred
+  and suggest nested or multiallelic SVs, population structure,
+  relatedness, or technical artefacts for review; and
 - `alternative_explanations`: reminders that local PCA can reflect a
   centromere, low recombination, assembly or mapping problems,
   introgression, population-specific missingness, or another structural
@@ -1116,10 +1273,44 @@ deliberate views whenever the data permit:
     heterozygosity, LD, differentiation, environmental associations, and
     homokaryotype-only sensitivity datasets.
 
+For the second view, use
+[`radr::filter_genomic_range()`](https://thierrygosselin.github.io/radr/reference/filter_genomic_range.md)
+on a writable copy of the original GDS. Pass the candidate chromosome
+identifier and its inclusive `start` and `end` coordinates. The function
+records exclusions in the copy’s marker metadata. Use the same
+individuals for both views.
+
 Inversions should be detected, annotated, and analysed explicitly. They
 should neither be ignored nor automatically removed. Use “candidate”,
 “putative”, or “inversion-associated haploblock” until structural
 evidence justifies a more definitive term.
+
+## When `detect_inversions()` is not enough
+
+[`detect_inversions()`](https://thierrygosselin.github.io/radr/reference/detect_inversions.md)
+uses SNPs to prioritise unusual haploblocks. It is not a de novo
+structural-variant caller and it cannot establish reversed chromosome
+orientation. Stuart et al. (2026) provide a useful sequencing hierarchy
+for the next stage:
+
+- **De novo SV discovery:** ideally use at least approximately 15–20x
+  WGS with short reads, long reads, or both.
+- **Difficult insertions, repetitive regions, and breakpoint
+  resolution:** use PacBio HiFi or Oxford Nanopore long reads.
+- **Catalogue then genotype:** discover SVs using long reads or
+  assemblies, then genotype many individuals using medium-coverage or
+  even low-coverage short-read WGS.
+- **Population-scale haplotypes and large inversions:** linked reads or
+  haplotagging provide a cost-effective intermediate strategy.
+- **Definitive confirmation:** seek breakpoint-spanning reads, assembly
+  comparison, junction PCR, linkage mapping, optical mapping, or
+  cytogenetics.
+
+The appropriate endpoint depends on the question. A robust
+population-genomic association may justify reporting an
+inversion-associated haploblock, whereas claims about breakpoint
+position, orientation, inversion type, or molecular mechanism require
+direct structural evidence.
 
 ## References
 
@@ -1127,6 +1318,7 @@ Akopyan M, Tigano A, Jacobs A, Wilder AP, Therkildsen NO (2025) Genetic
 differentiation is constrained to chromosomal inversions and putative
 centromeres in locally adapted populations with higher gene flow.
 *Molecular Biology and Evolution*, 42, msaf092.
+<https://doi.org/10.1093/molbev/msaf092>
 
 Campbell MA, Anderson EC, Garza JC, Pearse DE (2021) Polygenic basis and
 the role of genome duplication in adaptation to similar selective
@@ -1135,6 +1327,10 @@ environments. *Journal of Heredity*, 112, 614-625.
 Bhatia G, Patterson N, Sankararaman S, Price AL (2013) Estimating and
 interpreting FST: the impact of rare variants. *Genome Research*, 23,
 1514-1521.
+
+Cruickshank TE, Hahn MW (2014) Reanalysis suggests that genomic islands
+of speciation are due to reduced diversity, not reduced gene flow.
+*Molecular Ecology*, 23, 3133-3157. <https://doi.org/10.1111/mec.12796>
 
 Faria R, Johannesson K, Butlin RK, Westram AM (2019) Evolving
 inversions. *Trends in Ecology & Evolution*, 34, 239-248.
@@ -1160,6 +1356,12 @@ Sinclair-Waters M, Morris CJ, Regular P, Fairweather R, Bradbury IR
 (2019) A migration-associated supergene reveals loss of biocomplexity in
 Atlantic cod. *Science Advances*, 5, eaav2461.
 
+Korunes KL, Samuk K (2021) pixy: Unbiased estimation of nucleotide
+diversity and divergence in the presence of missing data. *Molecular
+Ecology Resources*, 21, 1359-1368.
+[Article](https://doi.org/10.1111/1755-0998.13326) and [2022
+corrigendum](https://doi.org/10.1111/1755-0998.13571).
+
 Li H, Ralph P (2019) Local PCA shows how the effect of population
 structure differs along the genome. *Genetics*, 211, 289-304.
 
@@ -1180,6 +1382,16 @@ Cedillo L, Baruch K, Hernandez AG, Ben-Zvi G, Shem-Tov D, Barad O,
 Kuzishchin K, Garza JC, Lindley ST, Koop BF, Thorgaard GH, Palti Y, Lien
 S (2019) Sex-dependent dominance maintains migration supergene in
 rainbow trout. *Nature Ecology & Evolution*, 3, 1731-1742.
+
+Schneller NM, Strugnell JM, Field MA, Johannesson K, Cooke I (2025)
+Putting structural variants into practice: the role of chromosomal
+inversions in the management of marine environments. *Molecular
+Ecology*, 34(23), e17776. <https://doi.org/10.1111/mec.17776>
+
+Stuart KC, Oomen RA, Tigano A, Wellenreuther M, Wold J, Field DL, Mérot
+C (2026) A beginner’s guide to structural variants in eco-evolutionary
+population genomics. *Molecular Ecology*, 35(2), e70216.
+<https://doi.org/10.1111/mec.70216>
 
 Thompson NF, Anderson EC, Clemento AJ, Campbell MA, Pearse DE, Hearsey
 JW, Kinziger AP, Garza JC (2020) A complex phenotype in salmon

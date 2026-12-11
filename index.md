@@ -1,18 +1,61 @@
 # radr
 
-`radr` explores, diagnoses, visualizes, and filters individual genomic
-data. It works primarily with GDS files and objects created by
-[`genometranslator`](https://thierrygosselin.github.io/genometranslator/).
+## Origin of the name
 
-The two packages have deliberately different responsibilities:
+RADseq remains widely used, while whole-genome sequencing and its many
+variants increasingly need to be on researchers’ **radar**. My hope is
+that **radr** will help researchers make that transition.
 
-- `genometranslator` reads, standardizes, and writes genomic formats;
-- `radr` investigates data quality and applies explicit filters.
+[`genometranslator`](https://thierrygosselin.github.io/genometranslator/)
+and [`radr`](https://thierrygosselin.github.io/radr/) are descendants of
+**radiator**. Their emergence is best viewed as a small software
+**adaptive radiation**: functions inherited from **radiator** were
+partitioned and developed into two packages occupying distinct
+computational niches.
 
-[`explore_genomes()`](https://thierrygosselin.github.io/radr/reference/explore_genomes.md)
-offers a guided first exploration. It is not a universal filtering
-recipe: established analyses should use selected `detect_*()` and
-`filter_*()` functions in an order justified for the dataset.
+- [`genometranslator`](https://thierrygosselin.github.io/genometranslator/)
+  reads, standardizes, and writes genomic formats;
+- [`radr`](https://thierrygosselin.github.io/radr/) explores, diagnoses,
+  visualizes, and filters individual genomic data created by
+  [`genometranslator`](https://thierrygosselin.github.io/genometranslator/).
+
+## Where radr excels
+
+**radr swims in a much less forgiving genomic universe than the large,
+highly curated human datasets for which many genomic tools were
+designed.** It is built for the realities of population genomics in
+model and non-model organisms, including:
+
+- RADseq and other reduced-representation datasets;
+- fragmented or incomplete reference assemblies;
+- uneven sequencing depth;
+- small or unbalanced populations;
+- allele dropout and locus dropout;
+- batch, plate, and project effects;
+- population-structured missingness; and
+- weak differentiation, where technical effects may resemble biological
+  structure.
+
+These conditions change what **robust** means. In species with low
+F\_{\mathrm{ST}}, small technical biases can be comparable in magnitude
+to the biological signal under investigation. Missingness therefore
+cannot safely be treated only as a computational inconvenience: it may
+itself be a biological or experimental covariate.
+
+Accordingly, radr emphasizes transparent diagnostics, recalculation
+after samples or markers are removed, strata-aware summaries, and
+explicit warnings when technical structure may affect biological
+interpretation. It does not assume that upstream genotyping produced a
+uniformly complete or perfectly balanced dataset.
+
+**Direct minor allele counts.** For each biallelic SNP,
+[`filter_ma()`](https://thierrygosselin.github.io/radr/reference/filter_ma.md)
+counts observed REF and ALT copies in the active GDS panel and uses the
+smaller count as MAC. A MAC cutoff of 3 requires at least three observed
+minor allele copies at that SNP. Genotype-based MAF divides MAC by the
+number of observed allele copies at the same SNP. [How allele filters
+are
+calculated](https://thierrygosselin.github.io/radr/reference/filter_ma.html).
 
 ## Installation
 
@@ -48,21 +91,8 @@ radr::radr_dependencies()
 The returned table distinguishes required components from optional
 components and states which workflow uses each optional dependency.
 
-### Optional R packages
-
-Install only what is needed for the planned analysis:
-
-``` r
-
-# LD, linkage pruning, and IBS calculations on GDS
-BiocManager::install("SNPRelate")
-
-# Tidy-data distances and fast IBM PNG rendering
-install.packages(c("amap", "ragg"))
-```
-
-Function documentation identifies its additional dependencies. An
-optional package is not required merely to install or load radr.
+There is no plan to submit the package to CRAN or Bioconductor. A
+GitHub-based development environment suits me well.
 
 ### Optional command-line tools with Conda
 
@@ -92,8 +122,10 @@ visibility:
 
 Sys.which(c("bcftools", "bayescan"))
 radr::radr_dependencies()
-radr::check_bayescan()
 ```
+
+BayeScan is located and validated automatically by
+[`run_bayescan()`](https://thierrygosselin.github.io/radr/reference/run_bayescan.md).
 
 ## A minimal workflow
 
@@ -115,11 +147,25 @@ ibm <- radr::detect_ibm(
 
 # Guided exploration for a new dataset
 screened <- radr::explore_genomes(data = genome)
+
+# Dataset-tailored workflow with functions chained directly with the native R pipe:
+genome.filtered <- genome |>
+  radr::filter_genotyping() |>
+  radr::filter_ma() |>
+  radr::filter_snp_number() |>
+  radr::filter_ld() |>
+  radr::filter_coverage() |>
+  radr::filter_individuals() |>
+  radr::detect_mixed_genomes() |>
+  radr::detect_duplicate_genomes()
 ```
 
-Filtering order should follow what is known about the project rather
-than a fixed recipe. Filtering individuals first changes marker
-statistics, while filtering markers first changes individual statistics.
+[`explore_genomes()`](https://thierrygosselin.github.io/radr/reference/explore_genomes.md)
+offers a guided first exploration. It is not a universal filtering
+recipe: established analyses should use selected `detect_*()` and
+`filter_*()` functions in an order justified for the dataset. Filtering
+individuals first changes marker statistics, while filtering markers
+first changes individual statistics.
 
 The [getting-started
 vignette](https://thierrygosselin.github.io/radr/articles/using_radr.html#build-a-tailored-workflow)
@@ -141,8 +187,8 @@ Until a dedicated publication or DOI is available, cite the version and,
 for a development build, record the Git commit and access date:
 
 > Gosselin, T. (2026). *radr: Explore, diagnose and filter genomic
-> data*. R package version 0.0.0.9000.
-> <https://github.com/thierrygosselin/radr>. Accessed 2026-09-02.
+> data*. R package version 0.0.0.2.
+> <https://github.com/thierrygosselin/radr>. Accessed 2026-12-11.
 
 ## Website and support
 

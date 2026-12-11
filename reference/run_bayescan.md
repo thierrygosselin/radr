@@ -2,7 +2,10 @@
 
 Run BayeScan, import its results, classify loci using a chosen
 false-discovery-rate threshold, and generate diagnostic tables, figures,
-whitelists, and blacklists.
+whitelists, and blacklists. BayeScan is retained as a legacy FST-outlier
+method for complementary and sensitivity analyses; its candidates should
+not be treated as confirmed targets of selection from this analysis
+alone.
 
 **Function highlights:**
 
@@ -57,8 +60,7 @@ run_bayescan(
 
 - data:
 
-  BayeScan input file, GDS file or open GDS object, or tidy genomic
-  data.
+  BayeScan input file, GDS file or open GDS object.
 
   1.  Path to BayeScan input file. Generate this with
       [`write_bayescan`](https://thierrygosselin.github.io/genometranslator/reference/write_bayescan.html).
@@ -66,8 +68,9 @@ run_bayescan(
   2.  GDS file or open GDS object. Population assignments are obtained
       from the individual metadata stored in the GDS.
 
-  3.  Tidy genomic data file or object. Tidy data and GDS input can be
-      used with `subsample` and `iteration.subsample`.
+  3.  Subsampling requires GDS input and temporarily selects samples
+      without converting the full dataset to a tidy table. Original
+      selections are restored.
 
 - n:
 
@@ -130,9 +133,8 @@ run_bayescan(
 
 - bayescan.path:
 
-  Character. Full path to the BayeScan executable. When `NULL`,
-  [`check_bayescan()`](https://thierrygosselin.github.io/radr/reference/check_bayescan.md)
-  searches the system `PATH` and the environment specified by
+  Character. Full path to the BayeScan executable. When `NULL`, the
+  function searches the system `PATH` and the environment specified by
   `conda.env`. Default: `bayescan.path = NULL`. See details.
 
 - conda.env:
@@ -262,7 +264,7 @@ time to BayeScan posterior probabilities, posterior odds, or q-values is
 not recommended. The qvalue package remains appropriate for methods that
 produce valid p-values, including a typical pcadapt workflow.
 
-**Limitations and complementary genome scans:** BayeScan is an
+**Limitations and complementary genome scans:** BayeScan is a legacy
 FST-outlier method. Its results depend on how well the model represents
 population history and sampling. Hierarchical population structure,
 isolation by distance, range expansion, bottlenecks, unequal effective
@@ -321,7 +323,9 @@ prepare its input with
 [`write_pcadapt`](https://thierrygosselin.github.io/genometranslator/reference/write_pcadapt.html).
 Environmental association or haplotype-aware methods may provide
 additional evidence when suitable covariates or genomic information are
-available.
+available. Retaining BayeScan is useful for comparison with earlier
+studies and as one analysis with a distinct model, but it should not be
+the only modern genome scan reported.
 
 Comparisons among genome-scan methods are conditional on the scenarios
 used to evaluate them. For example, the elevated false-discovery rate
@@ -365,6 +369,34 @@ downloaded the last BayeScan version, I would try this :
 `bayescan.path = "/Users/thierry/Downloads/BayeScan2.1/binaries/BayeScan2.1_macos64bits"`
 
 Make sure to give permission: `sudo chmod 777 /usr/local/bin/bayescan`
+
+## Execution safety
+
+Sampling parameters and prior odds are validated before execution. File
+paths are quoted, nonzero exit status stops the analysis, and exactly
+one FST results file is required. The input GDS is not modified.
+Exported allele counts and marker/population dictionaries are retained
+in each results directory.
+
+BayeScan 2.1 itself performs limited validation of its input and
+command-line values. Its native reader assumes complete population
+blocks, consecutive population and locus indices, identical allele
+classes and allele ordering among populations, and internally consistent
+non-negative allele counts. Malformed external files may therefore fail
+unclearly or be interpreted incorrectly. The implementation also does
+not expose a reproducible random seed, and exact MCMC reproduction can
+be affected by multicore execution.
+
+Supplying GDS input is safer because this function delegates conversion
+to
+[`write_bayescan`](https://thierrygosselin.github.io/genometranslator/reference/write_bayescan.html).
+That writer validates population assignments, polymorphism, call
+availability, partial genotypes, global allele ordering, and integer
+allele counts, and retains identifier dictionaries. A pre-existing
+BayeScan file is accepted for compatibility, but these guarantees cannot
+be made for a file produced elsewhere. Inspect BayeScan's verification
+file and confirm the counts against their source before interpreting
+such a run.
 
 ## References
 

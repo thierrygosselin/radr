@@ -2,6 +2,10 @@
 
 ### All vignettes
 
+- [Genomic data ecosystems
+  compared](https://thierrygosselin.github.io/radr/articles/dartr-genometranslator-radr-comparison.md):
+- [Candidate copy-number
+  variation](https://thierrygosselin.github.io/radr/articles/detecting_cnv.md):
 - [Detecting candidate chromosomal inversions with
   radr](https://thierrygosselin.github.io/radr/articles/detecting_inversions.md):
 - [Detecting and validating candidate sex-linked markers with

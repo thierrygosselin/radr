@@ -1,21 +1,27 @@
-# Detect heterozygotes outliers and estimate miscall rate
+# Diagnose heterozygosity outliers and genotype miscall
 
-Explore departure from H-W equilibrium in bi-allelic RADseq data.
-Highlight excess of homozygotes present in numeros RADseq studies. The
-function estimate the genotyping error rate and heterozygote miscall
-rate. The model focus on heterozygotes being incorrectly called as
-homozygotes. See details below for more info.
+Compare observed and Hardy-Weinberg expected genotype frequencies for
+active biallelic GDS markers. The function reports standardized
+heterozygote residuals by stratum and optionally fits the Anderson
+heterozygote-miscall model by MCMC to a reproducible marker subset.
 
 ## Usage
 
 ``` r
 detect_het_outliers(
   data,
-  nreps = 2000,
-  burn.in = NULL,
   strata = NULL,
-  filename = NULL,
-  parallel.core = parallel::detectCores() - 1,
+  group.column = "STRATA",
+  z.threshold = 4,
+  estimate.miscall = TRUE,
+  nreps = 2000L,
+  burn.in = 500L,
+  max.mcmc.markers = 10000L,
+  min.mcmc.samples = 10L,
+  min.mcmc.markers = 10L,
+  seed = 1L,
+  chunk.size = 2000L,
+  write.files = TRUE,
   verbose = TRUE,
   ...
 )
@@ -25,119 +31,83 @@ detect_het_outliers(
 
 - data:
 
-  A GDS filename or open `SeqVarGDSClass` object.
-
-- nreps:
-
-  (integer, optional) The number of MCMC sweeps to do. Default:
-  `nreps = 2000`.
-
-- burn.in:
-
-  (integer, optional) The number of MCMC burn-in reps. With default,
-  during execution, you will be asked to enter the nuber of burn-in. For
-  this, a plot showing the heterozygote miscall rate for all the MCMC
-  sweeps will be printed. This plot will help pinpoint the number of
-  burn-in. The remaining MCMC sweeps will be used to average the
-  heterozygote miscall rate. e.g. of common value `burn.in = 500`.
-  Default: `burn.in = NULL`.
+  A GDS filepath or open `SeqVarGDSClass` object.
 
 - strata:
 
-  Optional strata file or object containing individual and group
-  information. Default: `strata = NULL`.
+  Optional metadata containing `INDIVIDUALS` and `group.column`.
 
-- filename:
+- group.column:
 
-  Optional prefix used for generated output files. Default:
-  `filename = NULL`.
+  Metadata column defining strata.
 
-- parallel.core:
+- z.threshold:
 
-  Number of workers available for parallel operations. Default:
-  `parallel.core = parallel::detectCores() - 1`.
+  Absolute heterozygote-residual z-score used to flag marker-stratum
+  combinations.
+
+- estimate.miscall:
+
+  Fit the heterozygote-miscall MCMC model.
+
+- nreps:
+
+  Number of MCMC iterations.
+
+- burn.in:
+
+  Number of initial MCMC iterations discarded.
+
+- max.mcmc.markers:
+
+  Maximum markers used by the MCMC model.
+
+- min.mcmc.samples:
+
+  Minimum called samples per stratum and marker.
+
+- min.mcmc.markers:
+
+  Minimum polymorphic markers per stratum.
+
+- seed:
+
+  Random seed used for marker subsampling and MCMC.
+
+- chunk.size:
+
+  Number of variants read at a time.
+
+- write.files:
+
+  Write statistics and figures.
 
 - verbose:
 
-  Logical. Display progress messages. Default: `verbose = TRUE`.
+  Display progress and summary messages.
 
 - ...:
 
-  Additional arguments passed to lower-level screening or filtering
-  functions.
+  Common arguments: `path.folder` and `internal`.
 
 ## Value
 
-A folder generated automatically with date and time, the file
-`het.summary.tsv` contains the summary statistics. The file
-`markers.genotypes.boundaries.pdf` is the plot with boundaries. The
-overall genotyping and heterozygotes miscall rate is writen in the file
-`overall_error_rate.tsv`. The function also returns a list inside the
-global environment with 8 objects:
-
-1.  input the input data, cleaned if filters were used during import.
-
-2.  outlier.summary a list with a tibble and plot of genotypes
-    frequencies and boundaries (also written in the folder).
-
-3.  summary.alt.allele a tibble summarizing the number of markers with:
-
-    - no homozygote for the alternate allele (NO_HOM_ALT)
-
-    - no heterozygote genotype (NO_HET)
-
-    - one homozygote for the alternate allele(ONE_HOM_ALT)
-
-    - one heterozygote genotype (ONE_HET)
-
-    - one homozygote for the alternate allele only (ONE_HOM_ALT_ONLY)
-
-    - one heterozygote genotype only (ONE_HET_ONLY)
-
-    - one homozygote for the alternate allele and one heterozygote
-      genotype only (ONE_HOM_ALT_ONE_HET_ONLY)
-
-4.  m.nreps A tibble with the heterozygote miscall rate for each MCMC
-    replicate
-
-5.  overall.genotyping.error.rate The overall genotyping error rate
-
-6.  overall.m The overall heterozygote miscall rate
-
-7.  simmed_genos The simulated genotypes
-
-The statistics are summarized per population and overall, the grouping
-is found in the last column called `POP_ID`.
+A `detect_het_outliers` object containing marker statistics, outliers,
+MCMC results when requested, plots, and output information.
 
 ## Details
 
-**Before using the function:**
+The miscall model assumes true heterozygotes can be observed as either
+homozygote with a common probability. Population structure, inbreeding,
+null alleles, paralogy, allele dropout, and batch effects can violate
+this model. Its estimate is therefore a diagnostic under explicit
+assumptions, not a universal sequencing-error rate.
 
-1.  Don't use raw RADseq data, this function will work best with
-    filtered data
-
-2.  Remove duplicate
-    [`detect_duplicate_genomes`](https://thierrygosselin.github.io/radr/reference/detect_duplicate_genomes.md).
-
-3.  Remove mixed samples
-    [`detect_mixed_genomes`](https://thierrygosselin.github.io/radr/reference/detect_mixed_genomes.md).
-
-4.  Look at other filters in radr package...
-
-**During import:**
-
-By default the function will keep only polymorphic markers and markers
-common between all populations. If you supply a tidy data frame or a
-`.rad` file, the function skip all the filters, pop selection, etc. It
-will however scan and remove monomorphic markers automatically.
-
-**Keep track of the data:**
-
-Use the argument filename to write the imported (and maybe further
-filtered) tidy genomic data set inside the folder. The filename will be
-automatically appended `.rad` to it. This file can be used again
-directly inside this function and other radr functions. See
-[`read_genome`](https://thierrygosselin.github.io/genometranslator/reference/read_genome.html).
+MCMC runs independently within each metadata stratum. Insufficient
+groups are skipped, never pooled. Minimums are safeguards, not
+guarantees of statistical power. A single group assumes population
+homogeneity. Posterior intervals are conditional on the model, not
+convergence checks.
 
 ## Author
 
@@ -148,7 +118,8 @@ Eric Anderson <eric.anderson@noaa.gov> and Thierry Gosselin
 
 ``` r
 if (FALSE) { # \dontrun{
-het.prob <- radr::detect_het_outliers(
-data = "tuna.vcf", strata = "tuna.strata.tsv", nreps = 2000)
+outliers <- radr::detect_het_outliers(
+  "study.gds", strata = "sample_metadata.tsv", burn.in = 500
+)
 } # }
 ```
