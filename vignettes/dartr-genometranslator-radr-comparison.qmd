@@ -2,7 +2,7 @@
 title: "Genomic data ecosystems compared"
 subtitle: "dartRverse and the genometranslator–radr suite"
 author: "Thierry Gosselin"
-date: "2026-09-02"
+date: "2026-12-11"
 format:
   html:
     toc: true
@@ -16,15 +16,20 @@ execute:
 
 ## Purpose and scope
 
-This report compares the dartRverse suite (including `dartR.base` version
-1.2.3, dated 2026-02-17) with the ecosystem built around
-`genometranslator`, `radr`, and their companion packages. It is a technical
-audit of two different designs, not a benchmark and not a claim that one
-package suite is universally superior.
+This source audit compares dartRverse with the ecosystem built around
+`genometranslator`, `radr`, and their companion packages. It covers the CRAN
+releases of `dartR.base` and `dartR.popgen` 1.3.0 (18 November 2026), and
+`dartR.sexlinked` and the `dartRverse` installer 1.3.0 (23 November 2026).
+The local comparison uses `genometranslator` 0.0.0.9001 and `radr` 0.0.0.2.
+[dartR.base](https://cran.r-project.org/package=dartR.base) ·
+[dartR.popgen](https://cran.r-project.org/package=dartR.popgen) ·
+[dartR.sexlinked](https://cran.r-project.org/package=dartR.sexlinked) ·
+[dartRverse](https://cran.r-project.org/package=dartRverse)
 
 The distinction matters because the comparison is broader than two filtering
-packages. dartRverse centres its workflow on the `genlight` object and retains
-strong links to DArT genotype reports and DArT-derived locus metrics. The
+packages. dartRverse centres its workflow on a `genlight`-derived object
+with in-memory or file-backed genotypes. The current VCF reader can retain
+selected per-genotype read counts and likelihoods. The
 `genometranslator`–`radr` ecosystem centres its workflow on persistent GDS,
 standardized genomic evidence, recalculation from the active data, and explicit
 filter provenance. These choices lead to different strengths, limitations, and
@@ -39,8 +44,8 @@ The comparison asks four practical questions:
 
 The distinction between phylogenetic interoperability and population-genomic
 quality control is important. dartR has long had broad phylogenetic and
-specialist export coverage, and its population-genomic functionality has grown
-substantially over the last 6 years. 
+specialist export coverage. The modular releases include tools for population
+differentiation, assignment, kinship, and outlier scans.
 
 The `radr` ecosystem prioritizes raw genotype evidence, population-aware
 quality control, scalable repeated filtering, and provenance.
@@ -202,13 +207,15 @@ the beginning of quality control and not the archival dataset.
 The most important difference between the two ecosystems is not the number of
 functions. It is the object used internally to represent genomic data.
 
-dartR uses the `genlight` class from `adegenet` as its central data object.
-The `genlight` class was introduced as a memory-efficient representation of
-genome-wide SNP data. It stores, for each individual and locus, the number or
-frequency of a reference allele using bit-level compression. This is extremely
-efficient for biallelic SNP matrices and can accommodate different ploidies.
-The biological matrix is complemented by locus and individual information,
-which dartR commonly stores in the `@other` slot (Jombart & Ahmed, 2011).
+dartR uses a class derived from `adegenet::genlight`. The in-memory genotype
+representation uses bit-level compression for allele dosage (Jombart &
+Ahmed, 2011). The optional file-backed matrix (FBM) serves the genotype matrix
+from disk. In 1.3.0, functions such as the call-rate and HWE filters and
+`gl.fst.pop()` can process file-backed genotypes in blocks. Other operations,
+including `gl.outflank()`, decode a genotype matrix. Locus, sample, and
+optional per-genotype evidence are stored in `@other`.
+[dartR.base release notes](https://cran.r-project.org/web/packages/dartR.base/news/news.html) ·
+[OutFLANK wrapper source](https://github.com/cran/dartR.popgen/blob/1.3.0/R/gl.outflank.r)
 
 The packages developed around `radr` use two complementary representations:
 
@@ -233,7 +240,7 @@ in-memory table.
 
 ### What kinds of genomic data can each representation hold?
 
-| Data type or property | `genlight` | SeqArray GDS used by `genometranslator` | Tibbles used by the ecosystem |
+| Data type or property | dartR's `genlight`-derived object | SeqArray GDS used by `genometranslator` | Tibbles used by the ecosystem |
 |---|---|---|---|
 | Biallelic SNP genotypes | Native strength: compact allele dosage per individual and locus | Native and compact | Straightforward in either wide or long form |
 | Variable ploidy | Supported by `genlight`; values represent allele counts or frequencies within the declared ploidy | Ploidy-aware genotype arrays can be stored when represented by the importer and schema | Can represent any ploidy explicitly, but conventions must be defined |
@@ -242,12 +249,12 @@ in-memory table.
 | Indels and complex alleles | A biallelic dosage could be stored, but many `genlight`/dartR paths assume single-base SNP allele labels | REF and ALT strings and associated annotations can represent SNPs, indels, and other VCF records | Can store arbitrary allele strings and variant classes |
 | Structural-variant annotations | Not a native strength | Can store variant records and annotations hierarchically; support by a particular analysis remains function-specific | Can describe intervals, breakpoints, and annotations explicitly |
 | Dominant presence/absence markers | Values can be stored, and dartR uses `genlight` for SilicoDArT, but biological meaning depends on external datatype conventions | Can be stored with an explicit marker type and separate presence/depth semantics | Naturally represented as logical or 0/1 observations |
-| Per-sample total depth | Not part of the core `genlight` dosage matrix; may be supplied in additional structures or summarized metrics | Retained as a sample-by-variant FORMAT field when imported | Easily analysed as one variable in a long table |
-| Per-sample REF and ALT depth | Not represented by the single dosage value | Retained as allele-depth arrays for compatible inputs | Easily represented, but expensive for whole genomes if fully materialized |
-| Genotype likelihood or quality | Not part of the core dosage representation | Can retain VCF FORMAT annotations such as genotype quality or likelihood fields when imported | Can represent the values explicitly after selective extraction |
+| Total depth per genotype | The vcfR route summarizes FORMAT `DP` as mean depth per locus among called genotypes | Retained as a sample-by-variant FORMAT field when imported | Can be analysed as a variable in a long table |
+| REF and ALT depth per genotype | The vcfR route can retain REF and ALT count matrices with `read.counts = TRUE` | Retained as allele-depth arrays for compatible inputs | Can be represented explicitly, with a memory cost for large tables |
+| Genotype likelihood or quality | The vcfR route can retain three Phred-scaled likelihood matrices with `likelihoods = TRUE` | Can retain VCF FORMAT annotations such as genotype quality or likelihood fields when imported | Can represent the values explicitly after selective extraction |
 | Marker and sample metadata | Stored through `genlight` slots and dartR conventions such as `@other$loc.metrics` and `@other$ind.metrics` | Stored as GDS annotations with standardized extraction functions | Natural rectangular representation for joining, checking, and reporting metadata |
 | Complete filter state | Successive objects and `@other$history` record much of the workflow | Active sample/variant selections and filter annotations persist in the GDS | Kept/removed audit tables make decisions directly inspectable |
-| Whole-genome scale | Memory-efficient bit-level storage for biallelic dosage. dartR offers optional, documented-as-testing file-backed matrices, but functions that call operations such as `as.matrix(x)` still materialize complete or selected matrices in RAM | Disk-backed compressed storage designed for whole-genome variant data, with sample/variant selection, random access, and chunked processing without loading the complete dataset | Best used for selected subsets and summaries rather than the complete whole-genome genotype matrix |
+| Whole-genome scale | Bit-packed or file-backed biallelic dosages. Peak memory depends on the reader, metadata, and whether the analysis runs in blocks | Compressed, disk-backed genotypes and annotations with sample and variant selection, random access, and chunked processing | Useful for selected subsets and summaries |
 
 The ability of a container to hold a data type does not imply that every
 analysis can use it. For example, SeqArray can retain multiallelic variants and
@@ -270,20 +277,14 @@ SNPs. It contains 200 million sample-by-variant genotype cells.
 | Plain VCF containing `GT:AD:DP:GQ` | Commonly several gigabytes because every cell also carries text representations of allele depth, total depth, and genotype quality |
 | Compressed VCF/BCF or GDS | Size is highly data-dependent because missingness, allele frequencies, repeated strings, annotations, compression method, and depth fields all matter; dimensions alone cannot provide a defensible file-size prediction |
 
-These values illustrate scale; they are not performance benchmarks. In
-particular, comparing only file sizes can be misleading. A small `genlight`
-object is valuable for analyses that require only biallelic dosage, whereas a
-larger GDS may intentionally retain allele depths, quality fields, filters, and
-annotations that the `genlight` object does not contain.
+These values illustrate scale. Compare the retained fields as well as file
+sizes. A dosage-only object stores fewer values than a dataset that also
+retains allele depth, genotype quality, filters, and other annotations.
 
-Opening a SeqArray GDS normally creates a connection and reads its structure
-and selection metadata; it does not load all 200 million genotype cells.
-Opening and closing can therefore take a fraction of a second to a few seconds
-on a local disk, largely independently of the full genotype matrix. This is an
-expectation, not a guaranteed timing: storage hardware, network filesystems,
-GDS structure, validation checks, and active-filter restoration all contribute.
-Importing the original VCF into GDS is a separate, one-time operation and can
-take substantially longer.
+Opening a SeqArray GDS reads its structure and selection metadata. Genotypes
+are decoded when a function reads them. Time the import, reopen, and analysis
+steps separately, and record whether the analysis decodes the entire matrix
+or reads it in blocks.
 
 Actual project-specific values should be reported rather than estimated. The
 following pattern records file sizes and connection times without extracting
@@ -367,20 +368,21 @@ package sources as of the date of this report.
 
 | Preference and input | dartR reader | `genometranslator::read_genome()` detection and underlying reader | Important consequence |
 |---|---|---|---|
-| **1. VCF (`.vcf` or `.vcf.gz`) with `GT` and `GL` or `PL`** | [`dartR.base::gl.read.vcf()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.vcf.html) uses [`vcfR::read.vcfR()`](https://search.r-project.org/CRAN/refmans/vcfR/html/io_vcfR.html) and converts calls to a `genlight` dosage matrix | Detects the VCF header or extension and dispatches to `genometranslator::read_vcf()` | `genometranslator` imports to SeqArray GDS and can retain the richer VCF record and FORMAT evidence. The inspected dartR conversion does not preserve a general sample-by-variant FORMAT model in `genlight` |
+| **1. VCF (`.vcf` or `.vcf.gz`) with `GT` and `GL` or `PL`** | [`dartR.base::gl.read.vcf()`](https://github.com/cran/dartR.base/blob/1.3.0/R/gl.read.vcf.r) supports a vcfR route with optional allele counts and likelihoods, and a C++ route for diploid SNP calls | Dispatches to `genometranslator::read_vcf()`, which can preserve VCF INFO and FORMAT fields in SeqArray GDS | Specify which parser and evidence fields each workflow retains |
 | **2. DArT two-row allele-count CSV** | No count-preserving reader was identified. `gl.read.dart()` recognizes one- and two-row genotype encodings, but its detector is not a reader for arbitrary per-allele counts | Detects DArT `counts` and dispatches to `genometranslator::read_dart()` | Preferred when DArT input is required: observed read support is retained separately for both alleles in every individual-marker cell |
 | DArT two-row SNP genotype CSV | [`dartR.base::gl.read.dart()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.dart.html); automatically distinguishes the supported one- and two-row genotype reports | Detects DArT `2rows` and dispatches to `genometranslator::read_dart()` | Both read the called genotypes, but this is not equivalent to retaining per-allele counts |
 | DArT one-row SNP genotype CSV | [`dartR.base::gl.read.dart()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.dart.html) | Detects DArT `1row` and dispatches to `genometranslator::read_dart()` | Both supported; less underlying evidence is available than in the count report |
 | SilicoDArT presence/absence CSV | [`dartR.base::gl.read.silicodart()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.silicodart.html) | Detects SilicoDArT and dispatches to `genometranslator::read_dart()` | Both recognize dominant presence/absence markers |
 | Count-valued SilicoDArT CSV | No distinct count-preserving route identified | Detects count-valued SilicoDArT through `genometranslator::read_dart()` | Presence/absence and its read support can remain distinct in GDS |
-| PLINK binary files (`.bed`, `.bim`, `.fam`) | [`dartR.base::gl.read.PLINK()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.PLINK.html) uses [`snpStats::read.plink()`](https://bioconductor.org/packages/snpStats/) | Detects `.bed` plus companion files and dispatches to `genometranslator::read_plink()` | Both support binary PLINK, but convert it into different internal data models |
-| PLINK text files (`.ped`, `.map`) | [`dartR.base::gl.read.PLINK()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.PLINK.html) invokes external PLINK to make BED before conversion | Not the direct text route exposed by `read_genome()`; use a supported PLINK representation | dartR support depends on an external PLINK conversion |
-| PLINK transposed files (`.tped`, `.tfam`) | No direct `gl.read.PLINK()` route documented in the inspected source | Detects `.tped` plus `.tfam` and dispatches to `genometranslator::read_plink()` | Directly supported by `genometranslator` |
+| PLINK binary files (`.bed`, `.bim`, `.fam`) | [`dartR.base::gl.read.PLINK()`](https://github.com/cran/dartR.base/blob/1.3.0/R/gl.read.PLINK.r) decodes BED in blocks through an FBM | `read_plink()` imports the binary fileset | Compare dosages against the allele labels because the counted allele depends on the importer |
+| PLINK text files (`.ped`, `.map`) | Reads PED directly in R, with an optional MAP for coordinates. Uses PLINK when `plink.flags` is supplied | Detects PED/MAP and calls PLINK 2 through `read_plink()` to stage a VCF | External-tool requirements depend on the route |
+| PLINK transposed files (`.tped`, `.tfam`) and PLINK 2 filesets (`.pgen`, `.pvar`, `.psam`) | The inspected `gl.read.PLINK()` supports BED and PED filesets | Detects these filesets and calls PLINK 2 through `read_plink()` to stage a VCF | Check the genotype and coordinate information retained in the staged VCF |
 | Generic SNP genotype CSV (`0/1/2` or nucleotide pairs) | [`dartR.base::gl.read.csv()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.csv.html) | A standardized wide or long TSV/tibble is detected and normalized internally | The required table conventions differ; these are dosage/call tables, not substitutes for VCF likelihoods or allele depths |
 | Aligned FASTA sequence files | [`dartR.base::gl.read.fasta()`](https://search.r-project.org/CRAN/refmans/dartR.base/html/gl.read.fasta.html); biallelic SNPs are extracted and multiallelic sites skipped | No FASTA genotype reader is dispatched by `read_genome()` | A genuine dartR-only direct reader in this comparison |
 | Genepop (`.gen`) | No direct core genotype reader identified in the inspected dartR exports | Detects and dispatches to `genometranslator::read_genepop()` | Normalized through the common interface |
 | FSTAT (`.dat`) | No direct core genotype reader identified in the inspected dartR exports | Detects and dispatches to `genometranslator::read_fstat()` | Normalized through the common interface |
 | SeqArray GDS (`.gds`) | No direct GDS-to-`genlight` reader among the inspected `gl.read.*()` functions | Detects a GDS file and opens it; an existing `SeqVarGDSClass` connection is also accepted | Persistent filters and annotations are restored without loading the complete genotype matrix |
+| VCF Zarr (`.vcz`, `.zarr`) | No direct VCF Zarr reader identified in the audited releases | `read_genome()` dispatches to `read_vcz()` using `vcztools` | Inspect the retained VCF fields for the selected input |
 | Apache Parquet (`.parquet`) | No direct genotype reader identified | Detects Parquet and normalizes its tabular content internally | Useful for package-native tabular data, but it is not a VCF-equivalent variant schema |
 | Legacy RAD/FST (`.rad`) | No direct reader identified | Detects and reads the legacy package format internally; deprecated | Supported for migration, not recommended for new data |
 | `genind`, `genlight`, or `gtypes` R objects, including `.rds` | `genlight` is dartR's native object | Detects the object/class and dispatches to `read_genind()`, `read_genlight()`, or `read_gtypes()` | Allows migration into the standardized ecosystem |
@@ -403,6 +405,32 @@ genome <- genometranslator::read_genome(
 `read_genome()` detects the supported input and dispatches to the appropriate
 engine. The exported `read_*()` functions remain available when a user needs
 format-specific arguments, but they are not required for routine import.
+
+### VCF evidence retained by each reader
+
+With dartR.base 1.3.0's default `parser = "vcfR"`, `read.counts = TRUE`
+stores REF and ALT counts from `AD` or `BSDP` in `@other$geno.metrics`.
+In genotype mode, `likelihoods = TRUE` stores three normalized Phred
+likelihood matrices from `PL` or converted `GL` for biallelic genotypes.
+Both switches default to `FALSE`. Available `DP` is summarized as mean
+depth per locus among called genotypes. The vcfR parser loads the VCF into
+memory. With `fbm = TRUE`, the resulting genotype matrix is file-backed,
+while the optional counts and likelihood matrices are held in memory.
+[dartR.base 1.3.0 VCF reader](https://github.com/cran/dartR.base/blob/1.3.0/R/gl.read.vcf.r)
+
+The optional `parser = "cpp"` uses tidypopgen and reads diploid biallelic
+SNP calls and fixed VCF columns in blocks. This route skips indels and
+retains selected locus annotations. Read counts, likelihoods, and the
+`DP` summary require the vcfR route.
+[dartR.base release notes](https://cran.r-project.org/web/packages/dartR.base/news/news.html)
+
+`genometranslator::read_vcf(vcf.metadata = TRUE)` retains compatible
+FORMAT annotations in GDS, including per-genotype `AD`, `DP`, `GQ`, `GL`,
+and `PL` when present. The separate `markers.info` argument controls INFO
+fields. The importer expects a leading `GT` field
+and retains represented invariant sites when called with `all.sites = TRUE`.
+Check the [converter comparison](https://thierrygosselin.github.io/genometranslator/articles/converter_comparison.html)
+for field-level import and export limits.
 
 ### Why VCF is preferred
 
@@ -452,11 +480,11 @@ and marker-level metrics; it does not retain the full REF/ALT count matrix.
 
 ### What dartR actually does with DArT depth
 
-The inspected `gl.read.dart()` documentation correctly states that both
-one-row and two-row genotype reports are recognized. The internal detector,
-however, uses the maximum sample value to decide whether the report contains
-one genotype row or two binary allele rows. A genuine allele-count report can
-contain values much larger than two and therefore falls outside that logic.
+`gl.read.dart()` 1.3.0 reads genotype rows in blocks and can keep them in
+an FBM. It recognises one-row dosage and two-row binary genotype reports
+from their call codes and the number of rows per locus. Arbitrary per-allele
+read counts exceed the supported call codes of those genotype reports.
+[DArT CSV reader source](https://github.com/cran/dartR.base/blob/1.3.0/R/utils.read.dart.r)
 
 For ordinary DArT genotype input, dartR may calculate a marker-level `rdepth`
 using the number of called individuals, genotype-derived allele-presence
@@ -486,11 +514,12 @@ The limitation is narrower:
 - A function call in `@other$history` records intent, but it is not a complete
   table of exactly which markers and samples were removed and retained.
 
-In the GDS workflow, statistics are calculated from the currently active
-samples and markers. When sample removal changes the dataset, downstream call
-rate, allele count, allele frequency, monomorphism, and depth summaries are
-regenerated from that active state. Filters write explicit kept and removed
-tables and preserve a removal reason in marker/sample metadata.
+In the GDS workflow, functions such as `summarise_genomic_data()` recompute
+statistics from the active samples and markers. Reopening with
+`read_genome()` reapplies the saved whitelists. Functions that resynchronise
+the GDS, such as `filter_hwe()`, use those whitelists when defining the
+analysis panel. radr filters can record exclusion reasons and per-step
+audit tables, with details specific to each filter.
 
 ## Detection and filtering
 
@@ -501,18 +530,19 @@ tables and preserve a removal reason in marker/sample metadata.
 | All-missing markers | `gl.filter.allna()` | `detect_all_missing()` plus relevant filters | radr separates diagnosis from removal |
 | Rare alleles | `gl.filter.maf()` accepts frequency and count-style thresholds | `filter_ma()` accepts `"mac"`, `"maf"`, or `"mad"` via `ma.stats` | The radr MAC mode compares observed allele counts directly. MAD uses allele-read support. |
 | REF/ALT calibration | Genlight dosage orientation and locus metrics | Count-, depth-, or ancestral-state calibration | radr can redefine the observed minor allele after sample filtering and distinguish count-based from depth-based evidence |
-| Markers shared among strata | No close dedicated filter identified | `filter_common_markers()` | radr can require marker representation across defined strata |
-| Monomorphic markers | `gl.filter.monomorphs()` | `filter_monomorphic()` and automatic integration into filters that alter the active samples | radr explicitly rechecks monomorphism after individual removal, when polymorphic status can change |
+| Markers shared among strata | `gl.filter.callrate(method = "pop")` intersects loci passing the threshold in every population | `filter_common_markers()` checks marker representation across strata | The genotype call-rate cutoff and the representation requirement answer different questions |
+| Monomorphic markers | `gl.filter.monomorphs()` and options such as `mono.rm` in individual call-rate filtering | `filter_monomorphic()` and rechecks in filters such as `filter_individuals()` | Check monomorphism again when the sample panel changes |
 | DArT reproducibility | `gl.filter.reproducibility()` | `filter_dart_reproducibility()` | Both necessarily use a DArT pipeline metric; radr labels and audits that provenance |
-| Read depth | `gl.filter.rdepth()` using available locus metrics | `filter_coverage()` using retained sample/marker depth and allele depth | Marker-average filtering and sample-by-marker evidence answer different QC questions |
+| Read depth | `gl.filter.rdepth()` uses locus metrics, including mean called-genotype `DP` imported through the vcfR route | `filter_coverage()` uses retained depth for sample and marker summaries | Review whether the rule operates on locus averages or the individual genotype calls |
 | Secondary SNPs on reads | `gl.filter.secondaries()` | `filter_snp_number()` and `filter_snp_position_read()` | radr separates number-per-locus and position-on-read decisions |
 | HWE | Exact or chi-square tests, by population or pooled, with optional multiple-testing adjustment | Exact mid-p tests within strata, Benjamini–Hochberg by default, and a whole-marker removal rule | The choice of groups, eligible tests, adjustment, and removal rule can change the retained panel. |
-| Excess heterozygosity | `gl.filter.excess.het()` tests HWE-like excess, initially focusing on loci with observed heterozygosity above 50% | `detect_paralogs()`, `detect_het_outliers()`, HWE, allele-balance, and coverage-aware diagnostics | Excess heterozygosity can flag candidates but is not, by itself, a reliable paralog diagnosis |
-| Duplicate samples | Replicate and Hamming-distance functions | `detect_duplicate_genomes()` | radr produces an explicit diagnostic/audit workflow |
-| Mixed or contaminated samples | No close dedicated equivalent found | `detect_mixed_genomes()` | radr-specific diagnostic |
+| Excess heterozygosity | `gl.report.hwe()` and `gl.filter.hwe()` support `direction = "excess"` and `min.hobs`. The older excess-heterozygosity wrappers are deprecated | `detect_paralogs()`, `detect_het_outliers()` and HWE diagnostics | Review excess together with depth, allele balance, and mapping |
+| Duplicate samples | `gl.report.replicates()` and KING report/filter functions. The KING screen can use calls, likelihoods, or read counts | `detect_duplicate_genomes()` reports genotype identity and documents decisions | Relatedness estimates depend on the estimator and genotype evidence |
+| Mixed or contaminated samples | `gl.report.contamination()` and `gl.filter.contamination()` use genotype patterns and can use locus depth, plate positions and REF/ALT counts | `detect_mixed_genomes()` screens individual heterozygosity outliers | Interpret flags in the context of sample quality, ancestry and batch metadata |
 | Identity by missingness | No close dedicated equivalent found | `detect_ibm()` | radr can expose wet-lab plate/lane structure encoded in missingness |
-| Rare-allele support and biallelic problems | No close unified diagnostics | `detect_rare_alleles()`, `detect_biallelic_problems()` | radr separates weak read support for rare alleles from genotype-representation errors |
-| Linkage disequilibrium | `gl.filter.ld()` | `filter_ld()` | radr operates on active genomic coordinates and records removed/retained markers |
+| Private alleles | `gl.report.pa()` compares pairs or one population with the rest. `gl.filter.pa()` selects loci for a specified pair | `detect_private_alleles()` reports REF or ALT observed in exactly one adequately called sampled stratum | Define the comparison strata and examine sampling and missingness |
+| Rare-allele support and biallelic problems | `gl.report.maf()` summarizes rarity. The contamination screen can use allele read balance | `detect_rare_alleles()` evaluates read support for rare alleles. `detect_biallelic_problems()` checks genotype representation | Use the current counts and allele-specific depth to review the candidate |
+| Linkage disequilibrium | `gl.report.ld.map()` computes LD for mapped SNPs. `gl.filter.ld()` applies marker removal rules to reported pairs | `filter_ld()` uses active genomic coordinates and records marker decisions | Compare LD windows, pruning rules, grouping, and the sample panel |
 | Sex-linked markers | `dartR.sexlinked` reports, retains, drops, and infers sex | `sexy_markers()` combines presence, heterozygosity, and normalized depth while treating SilicoDArT as dominant | radr preserves evidence by method and produces an assignment-ready panel without interpreting dominant data as diploid heterozygosity |
 | Inversion candidates | No equivalent identified in the inspected modules | `detect_inversions()` | radr-specific discovery workflow |
 
@@ -524,14 +554,19 @@ genotypes at marker $j$. A cutoff of $k$ requires $m_j \ge k$. With
 `ma.stats = "maf", calibrate.alleles = "count"`, the filter uses
 $m_j / (n_{\mathrm{REF},j} + n_{\mathrm{ALT},j})$.
 
-The inspected global `gl.filter.maf()` path in dartR 2.0.4, dartR 2.9.9.5
-and dartR.base 1.3.0 converts a valid count-style threshold $k > 1$ to
+The global `gl.filter.maf()` path in dartR.base 1.3.0 converts a valid
+count-style threshold $k > 1$ to
 $k/(2N)$ for $N$ diploid samples. The marker's MAF is calculated from
 the $n_j$ samples with genotype calls at that marker. The comparison
 $m_j/(2n_j) \ge k/(2N)$ is equivalent to $m_j \ge k n_j/N$.
-In the dartR.base 1.3.0 source, the threshold conversion and global filter
-are in `R/gl.filter.maf.r` (lines 115–220), and the observed allele frequency
-calculation is in `R/gl.alf.r` (lines 63–79).
+[Global filter source](https://github.com/cran/dartR.base/blob/1.3.0/R/gl.filter.maf.r#L115-L209) ·
+[Observed allele frequency source](https://github.com/cran/dartR.base/blob/1.3.0/R/gl.alf.r)
+
+**The same rule applies to DArT one-row and two-row SNP genotype reports
+imported with `gl.read.dart()` and to VCF genotype calls imported with
+`gl.read.vcf()`.** `gl.filter.maf()` recalculates MAF from the genotype
+calls in the dartR object. Given the same diploid samples and calls at
+a biallelic SNP, all three input formats give the same filtering decision.
 
 With 100 diploid samples, `threshold = 3` gives a frequency cutoff of
 0.015. A SNP with 66 called samples and two observed minor allele copies
@@ -542,65 +577,96 @@ call-rate boundaries.
 Evaluate which discordant loci survive the full workflow before assessing
 downstream effects.
 
+`radr::filter_mac_vcf()` can apply an observed-copy threshold before GDS
+import. It counts REF and ALT copies from the input VCF genotypes. Use
+`filter_ma(ma.stats = "mac")` to evaluate the GDS panel after later sample
+changes or genotype masking.
+
 ### Hardy--Weinberg filtering by stratum
 
-The inspected dartR implementation offers exact and chi-square tests,
-population-wise or pooled testing, a population threshold, and optional
-multiple-testing correction. radr's `filter_hwe()` uses a two-sided exact
-mid-p test, adjustment within strata by default, and a threshold on how many
-eligible strata must depart. Use the evidence tables to review
-eligibility and departures, then compare downstream results with a panel
-without HWE exclusions. Pooled tests can flag loci informative about
-population structure through the Wahlund effect.
+Both defaults use exact mid-p tests by population or stratum. In dartR.base
+1.3.0, `gl.filter.hwe()` offers pooled testing and a chi-square option.
+Multiple-testing adjustment is optional and off by default. When enabled,
+the default Benjamini–Yekutieli adjustment is applied jointly to the tested
+locus–population combinations. `direction` selects the departure to flag
+using the sign of observed minus expected heterozygosity.
+[dartR.base 1.3.0 HWE filter](https://github.com/cran/dartR.base/blob/1.3.0/R/gl.filter.hwe.r)
+
+radr's `filter_hwe()` applies Benjamini–Hochberg adjustment within each
+stratum by default. It requires eligible sample size, call rate and
+polymorphism for each test. It retains loci with zero eligible strata as
+untested. Review the evidence tables and compare retained panels across
+HWE rules. Pooled tests can flag structure-informative loci through the
+Wahlund effect.
 [Pearman et al. (2022)](https://doi.org/10.1111/1755-0998.13646).
 
 ### Putative paralogs
 
-dartR does address excess heterozygosity, so it should receive credit for
-screening one common paralog signal. The biological caution is that excess
-heterozygosity is nonspecific: duplication, collapsed loci, sex linkage,
+The dartR HWE excess screen and the radr paralog diagnostics can both flag
+unusual genotype proportions. Duplication, collapsed loci, sex linkage,
 population mixture, contamination, and genotyping error can produce similar
-patterns. A defensible paralog assessment should combine genotype proportions
-with coverage, allele balance, reproducibility, population consistency, and
-sequence/reference evidence where these are available.
+patterns. Use coverage, allele balance, reproducibility and reference
+placement to evaluate candidate paralogs.
+
+### Rare and private alleles
+
+`detect_private_alleles()` requires genotype calls in every compared
+stratum and reports an allele observed in exactly one of them. In an AD-
+or DArT allele-count GDS, `detect_rare_alleles()` can check read support for
+those candidates. Match the results by marker, stratum, and REF or ALT
+allele. The [Get started example](https://thierrygosselin.github.io/radr/articles/using_radr.html#check-read-support-for-rare-private-alleles)
+shows the join, and the
+[DArTseq review table](https://thierrygosselin.github.io/radr/articles/using_radr.html#reviewing-private-alleles-in-dartseq-data)
+covers sampling, missingness and dropout.
+
+### Differentiation outliers
+
+`dartR.popgen::gl.outflank()` 1.3.0 passes one dosage column per SNP to
+OutFLANK, correcting the earlier duplication of allele columns. The same
+release includes `gl.run.bayescan()`. Like `radr::run_bayescan()`, it uses
+an external BayeScan executable, and the sign of alpha helps label
+significant high- and low-differentiation candidates. Run pcadapt separately
+from these dartRverse modules.
+[dartR.popgen release notes](https://cran.r-project.org/web/packages/dartR.popgen/news/news.html)
 
 ## Writing and the `gl2*` functions
 
-dartR has impressive breadth of specialist exporters, particularly for
-phylogenetics and established external programs. Breadth does not guarantee
-lossless round-tripping, however. Every writer can export only the information
-retained by the central object.
+dartR exports to many phylogenetic and specialist programs. A round trip
+depends on both the fields retained by the reader and the fields emitted by
+the writer.
 
 | Writer or pattern | What the inspected code does | Limitation or risk |
 |---|---|---|
-| `gl2vcf()` | Calls `gl2plink()`, creates PED/MAP intermediates, then invokes an external PLINK 1.9 binary to recode them as VCF | This is a PLINK-generated genotype VCF, not reconstruction of the source VCF. Original FORMAT fields, allele depths, genotype likelihoods, phasing, and most INFO annotations are not recoverable |
-| DArT SNP to VCF | Can produce a minimal VCF if the `genlight` object has usable allele labels; unmapped coordinates are set to chromosome/position zero | So it can write *a* VCF from DArT SNP genotypes, contrary to a categorical claim that it cannot. It cannot write the original DArT allele counts or technical evidence into a faithful VCF |
-| SilicoDArT to VCF/PLINK | `gl2plink()` does not visibly reject dominant data before converting values 0/1/2 to diploid allele pairs | Presence/absence value 1 risks being represented as a heterozygous diploid genotype; such conversion is biologically inappropriate without an explicit dominant-marker model |
-| `gl2plink()` missing data | The inspected PED writer converts missing genotypes to `"0/0"`, then removes `/`, yielding the required PLINK missing allele pair `0 0` | The output is syntactically conventional, but the code is easy to misread as a reference homozygote; explicit tests are warranted |
-| `gl2plink()` alleles | Extracts alleles using fixed character positions in strings such as `A/T` | Assumes simple single-character biallelic alleles and is unsuitable for indels or more complex allele strings |
-| `gl2vcf()` coordinates | If the maximum current position is below 1000 and no genome-position field is supplied, positions become zero; chromosomes may also become zero | Read-relative SNP positions are deliberately discarded, but valid small genomic coordinates could be misclassified by the heuristic |
-| `gl2vcf()` external command | Builds one shell command as a string and expects `plink` at `file.path(plink.bin.path, "plink")` | Paths containing spaces or shell-sensitive characters are fragile; exit status is not handled as explicitly as with `system2()` argument vectors |
-| Temporary files | Uses fixed names such as `gl_plink_temp` in the output folder and `mylist.txt` in the session temp directory | Concurrent calls can collide; intermediate files can remain in the output directory |
-| `gl2gds()` | Writes an SNPRelate GDS containing genotype, sample ID, variant ID, chromosome, position, and allele | It is not equivalent to the richer SeqArray GDS used by genometranslator: DArT metrics, sample metadata, per-genotype depth, allele counts, and filter provenance are not carried into the created GDS |
+| `gl2vcf()` | Recodes SNP genotypes through PLINK 1.9 and pins allele orientation from `loc.all` | Exports a genotype VCF. Selected counts and likelihoods stored at import are omitted |
+| DArT SNP to VCF | Writes a genotype VCF from DArT SNP calls and allele labels | Original per-genotype read evidence requires an input and writer that both carry those fields |
+| SilicoDArT to VCF/PLINK | Both `gl2vcf()` and `gl2plink()` now require SNP data | The datatype check protects the dominant presence/absence interpretation |
+| `gl2plink()` missing data | Uses the PLINK missing allele pair `0 0` | Check missing genotype counts after conversion |
+| `gl2plink()` alleles | Extracts alleles using fixed character positions in labels such as `A/T` | The recoding assumes single-character biallelic alleles |
+| `gl2vcf()` coordinates | Uses explicitly requested locus fields first, then chromosome and position slots. Unset coordinates are represented by zero | The earlier small-position heuristic was removed. Validate coordinate fields against the reference |
+| `gl2vcf()` external command | Checks for PLINK, quotes paths and reports nonzero exit status from `system2()` | Requires PLINK 1.9 and an accessible output directory |
+| Temporary files | PLINK intermediates for `gl2vcf()` use fixed names in the session temporary directory. The writer cleans up several intermediates after a successful export | Check temporary and output files when diagnosing failures |
+| `gl2gds()` | Writes an SNPRelate GDS containing genotypes, IDs, coordinates and alleles. Release 1.3.0 corrects per-locus sorting and dosage orientation | The exported SNPRelate schema carries a narrower field set than a SeqArray import made directly from the source VCF |
 | Specialist `gl2*` exporters | Many correctly target PHYLIP, PAUP, SNAPPER, TreeMix, BayesAss, GenAlEx, STRUCTURE, and related programs | These are genuine dartR strengths, but many are terminal text exports rather than reversible translations |
 | Return values | Several writers return `NULL`; some return a generated table invisibly | Programmatic composition and validation are inconsistent across writers |
 
-### Why `gl2vcf()` is necessarily lossy
+The coordinate, orientation and external-tool changes are documented in the
+[dartR.base release notes](https://cran.r-project.org/web/packages/dartR.base/news/news.html).
+The released `gl2vcf()` and `gl2gds()` implementations are available in the
+[VCF writer source](https://github.com/cran/dartR.base/blob/1.3.0/R/gl2vcf.r)
+and [SNPRelate writer source](https://github.com/cran/dartR.base/blob/1.3.0/R/gl2gds.r).
 
-A `genlight` matrix principally stores genotype dosage and a limited set of
-locus/sample annotations. Once a VCF has been reduced to that representation,
-the following cannot generally be reconstructed:
+### VCF round-trip fidelity
 
-- per-allele read depth (`AD`), total depth (`DP`), and genotype quality (`GQ`);
-- genotype likelihoods (`GL`/`PL`) and phasing;
-- multiallelic alleles removed during import;
-- heterogeneous INFO fields and flags not retained in locus metrics;
-- the complete original VCF header and provenance.
+The dosage object carries genotype calls, allele labels, and selected locus
+annotations. The optional import matrices can also hold read counts and
+likelihoods. `gl2vcf()` exports via PLINK and omits these matrices, original
+FORMAT quality/depth fields, phase, and the full source INFO and header.
 
-The name `gl2vcf()` is therefore accurate as an export operation, but its
-output should not be interpreted as a lossless VCF round trip. A GDS generated
-directly from the source VCF or DArT allele-count report retains substantially
-more evidence for later filtering and re-export.
+For a round trip, compare genotype calls, alleles, coordinates, missing values
+and annotations against the source records. A SeqArray GDS imported directly
+from a VCF can retain fields needed for re-export. The genomic
+[converter comparison](https://thierrygosselin.github.io/genometranslator/articles/converter_comparison.html)
+describes field-level checks and the current VCF/BCF and VCF Zarr routes.
 
 ## Provenance and reproducibility
 
@@ -608,28 +674,25 @@ more evidence for later filtering and re-export.
 |---|---|---|
 | Function history | Calls are appended to `@other$history` by many functions | Function calls and arguments are written and filter parameters are retained |
 | Current metric flags | `@other$loc.metrics.flags` tracks whether several metrics are believed current | Statistics are derived from the active GDS state when needed |
-| Removed markers | Usually inferred by comparing objects or rerunning history | Explicit per-step removed-marker table with reason |
-| Retained markers | Present in returned object | Explicit per-step retained-marker table plus active GDS selection |
+| Removed markers | Recover by comparing identifiers before and after filtering or using available reports | Many filters record exclusion reasons and write a per-step blacklist |
+| Retained markers | Present in the returned object | GDS whitelist with retained-marker tables from relevant filters |
 | Removed/retained samples | Usually inferred from successive objects | Explicit sample audits for functions capable of sample removal |
-| Reopening a project | Requires the correct serialized object and interpretation of its history | GDS reopens with sample/variant selection and filter metadata |
-| Genotype evidence | Primarily dosage matrix plus selected metrics | Dosage, missingness, total depth, allele depth, and source metadata when available |
+| Reopening a project | `gl.save()` serializes file-backed genotypes as a self-contained, bit-packed copy. `gl.load(fbm = TRUE)` can make them file-backed again | `read_genome()` reopens the GDS and applies saved filters |
+| Genotype evidence | Dosage and selected metrics, including optional VCF read count and likelihood matrices | VCF annotations, genotype evidence, and source metadata when retained at import |
+
+`radr::filter_lists()` applies sample and marker lists by identifier while
+preserving existing exclusion reasons. `genometranslator::list_filters(history = TRUE)`
+shows the saved filtering history. `reset_filters(filter.lists = TRUE)`
+can restore samples and markers excluded by that filter.
 
 ## Overall interpretation
 
-dartR remains particularly strong as a broad `genlight` analysis and export
-ecosystem. Its many phylogenetic and specialist writers are real advantages,
-and recent versions contain considerably more population-genomic functionality
-than older versions. The source audit also corrects three overly broad
-criticisms: dartR does read ordinary two-row DArT genotype files, it does
-recalculate several genotype-derived metrics, and `gl2vcf()` can generate a
-minimal VCF from DArT SNP genotypes.
-
-The central limitation for modern population-genomic QC is information loss.
-The inspected dartR DArT reader does not retain two-row per-individual allele
-counts; its VCF reader simplifies VCF into `genlight`; and many downstream
-statistics can consequently use only genotype dosage or imported/reconstructed
-marker summaries. Once raw evidence is discarded, later functions cannot
-recreate it.
+dartRverse 1.3.0 combines a broad range of specialist exports with blockwise
+genotype processing for many workflows. Its vcfR reader can preserve
+selected read counts and likelihoods for analyses such as contamination and
+KING screening. The C++ route serves workflows based on diploid SNP calls,
+and the vcfR route serves workflows that need those optional genotype fields.
+The ordinary DArT genotype CSV path still gives calls and locus summaries.
 
 The `genometranslator -> radr -> assigner` design is strongest when the goal is
 to maintain a traceable chain from raw genotype evidence to filtered markers
@@ -646,8 +709,8 @@ and downstream assignment:
 
 1. Continue treating the DArT allele-count report as the preferred DArT SNP
    input and explain why it differs from the two-row binary genotype report.
-2. Record the engine used by every genometranslator adapter in its help page and
-   run log, just as `vcfR` and `snpStats` should be visible in a dartR audit.
+2. Record the import engine, options, retained annotations, and external
+   tools for each route.
 3. Maintain an explicit matrix of which fields survive every conversion.
 4. Refuse or strongly warn about biologically invalid dominant-to-diploid
    conversions, particularly SilicoDArT to VCF, PLINK, or HWE workflows.
@@ -668,13 +731,18 @@ The principal dartR files inspected for this report were:
 - `dartR.base/R/utils.dart2genlight.r`
 - `dartR.base/R/gl.read.vcf.r`
 - `dartR.base/R/gl.read.PLINK.r`
+- `dartR.base/R/gl.save.r`
 - `dartR.base/R/gl2vcf.r`
 - `dartR.base/R/gl2plink.r`
 - `dartR.base/R/gl2gds.r`
 - `dartR.base/R/gl.filter.callrate.r`
 - `dartR.base/R/gl.filter.maf.r`
 - `dartR.base/R/gl.filter.hwe.r`
-- `dartR.base/R/gl.filter.excess.het.r`
+- `dartR.base/R/gl.report.contamination.r`
+- `dartR.base/R/gl.report.replicates.KING.r`
+- `dartR.base/R/gl.report.pa.r`
+- `dartR.popgen/R/gl.outflank.r`
+- `dartR.popgen/R/gl.run.bayescan.r`
 - `dartR.sexlinked/R/gl.report.sexlinked.r`
 - `dartR.sexlinked/R/gl.filter.sexlinked.r`
 - `dartR.sexlinked/R/gl.infer.sex.r`
@@ -693,6 +761,10 @@ The principal local comparison files were:
 - `radr/R/filter_common_markers.R`
 - `radr/R/filter_hwe.R`
 - `radr/R/filter_coverage.R`
+- `radr/R/filter_lists.R`
+- `radr/R/filter_mac_vcf.R`
+- `radr/R/detect_private_alleles.R`
+- `radr/R/detect_rare_alleles.R`
 - `radr/R/detect_paralogs.R`
 - `radr/R/sex_markers.R`
 
